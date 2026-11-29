@@ -62,14 +62,15 @@
 		<!-- #endif -->
 
 		<!-- 页内全屏预览（不依赖 uni.previewImage 原生模块） -->
-		<view v-if="previewOpen" class="preview-mask" @click="closePreview">
+		<view v-if="previewOpen" class="preview-mask" :class="previewAnimOn ? 'preview-mask-on' : ''" @click="closePreview">
 			<image
 				class="preview-img"
+				:class="previewAnimOn ? 'preview-img-on' : ''"
 				:src="previewSrc"
 				mode="aspectFit"
 				@click.stop="noop"
 			></image>
-			<view class="preview-bar" @click.stop="noop">
+			<view class="preview-bar" :class="previewAnimOn ? 'preview-bar-on' : ''" @click.stop="noop">
 				<text class="preview-btn" @click="previewPrev">‹</text>
 				<text class="preview-count">{{previewIndex + 1}} / {{previewUrls.length}}</text>
 				<text class="preview-btn" @click="previewNext">›</text>
@@ -84,6 +85,7 @@
 	import { PostDetail, PostContentBlock } from '../../common/models/extra.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { loadDecryptedCover } from '../../common/crypto/image.uts'
+	import { DUR_PREVIEW, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 
 	const postId = ref('')
 	const loading = ref(true)
@@ -120,9 +122,12 @@
 	}
 
 	const previewOpen = ref(false)
+	const previewAnimOn = ref(false)
 	const previewUrls = ref<string[]>([] as string[])
 	const previewIndex = ref(0)
 	let previewBusy = false
+	let previewClosing = false
+	let previewAnimTimer: number = 0
 
 	const previewSrc = computed((): string => {
 		const list = previewUrls.value
@@ -150,8 +155,24 @@
 
 	function noop() { }
 
-	function closePreview() {
+	function finishClosePreview() {
+		clearTimer(previewAnimTimer)
+		previewAnimTimer = 0
 		previewOpen.value = false
+		previewAnimOn.value = false
+		previewClosing = false
+	}
+
+	function closePreview() {
+		if (!previewOpen.value || previewClosing) {
+			return
+		}
+		previewClosing = true
+		previewAnimOn.value = false
+		clearTimer(previewAnimTimer)
+		previewAnimTimer = afterMs(DUR_PREVIEW, () => {
+			finishClosePreview()
+		})
 	}
 
 	function previewPrev() {
@@ -193,7 +214,14 @@
 			}
 			previewUrls.value = urls
 			previewIndex.value = idx
+			clearTimer(previewAnimTimer)
+			previewClosing = false
+			previewAnimOn.value = false
 			previewOpen.value = true
+			previewAnimTimer = afterFrame(() => {
+				previewAnimOn.value = true
+				previewAnimTimer = 0
+			})
 		} catch (e) {
 			uni.showToast({ title: '预览失败', icon: 'none' })
 			console.log('[post] preview ' + e)
@@ -302,11 +330,29 @@
 		justify-content: center;
 		align-items: center;
 		z-index: 100;
+		opacity: 0;
+		transition-property: opacity;
+		transition-duration: 280ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.preview-mask-on {
+		opacity: 1;
 	}
 
 	.preview-img {
 		width: 100%;
 		flex: 1;
+		opacity: 0;
+		transform: scale(0.96);
+		transition-property: all;
+		transition-duration: 280ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.preview-img-on {
+		opacity: 1;
+		transform: scale(1);
 	}
 
 	.preview-bar {
@@ -317,6 +363,14 @@
 		padding-bottom: 28px;
 		padding-left: 16px;
 		padding-right: 16px;
+		opacity: 0;
+		transition-property: opacity;
+		transition-duration: 280ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.preview-bar-on {
+		opacity: 1;
 	}
 
 	.preview-btn {

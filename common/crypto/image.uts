@@ -4,7 +4,7 @@ import { HG_REFERER, resolveCoverUrl } from '../http/config.uts'
 const memCache = new Map<string, string>()
 const inflight = new Map<string, Promise<string> | null>()
 
-/** 限制同时解密张数，避免列表「加载更多」时主线程卡顿 */
+/** 限制同时「下载+解密」张数；磁盘命中不占此槽 */
 const COVER_MAX_PARALLEL = 3
 let coverActive = 0
 const coverWaiters: Array<() => void> = [] as Array<() => void>
@@ -35,15 +35,34 @@ function releaseCoverSlot() {
 	}
 }
 
-/** 同步读内存缓存，供 hg-cover 命中时立刻展示、避免闪占位 */
+/**
+ * CDN 常带 ?auth_key= 时效签名，签名变了路径不变。
+ * 缓存键去掉 query，避免同图反复下解密。
+ */
+function cacheIdentity(url: string): string {
+	const q = url.indexOf('?')
+	if (q >= 0) {
+		return url.substring(0, q)
+	}
+	return url
+}
+
+/** 同步读内存/磁盘缓存，供 hg-cover 首帧立刻展示 */
 export function peekCachedCover(rawUrl: string): string {
 	const url = resolveCoverUrl(rawUrl)
 	if (url.length == 0) {
 		return ''
 	}
-	const cached = memCache.get(url)
+	const id = cacheIdentity(url)
+	const cached = memCache.get(id)
 	if (cached != null && cached!.length > 0) {
 		return cached!
+	}
+	// 磁盘命中也同步回填内存，避免占位闪一下再出图
+	const disk = tryDiskCache(id)
+	if (disk.length > 0) {
+		memCache.set(id, disk)
+		return disk
 	}
 	return ''
 }
@@ -57,35 +76,46 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 	if (url.length == 0) {
 		return Promise.reject(new Error('empty cover url'))
 	}
-	const cached = memCache.get(url)
+	const id = cacheIdentity(url)
+	const cached = memCache.get(id)
 	if (cached != null && cached!.length > 0) {
 		return Promise.resolve(cached!)
 	}
-	const pending = inflight.get(url)
+	// 磁盘命中：不占解密并发槽
+	const disk = tryDiskCache(id)
+	if (disk.length > 0) {
+		memCache.set(id, disk)
+		return Promise.resolve(disk)
+	}
+	const pending = inflight.get(id)
 	if (pending != null) {
 		return pending!
 	}
 	const job = acquireCoverSlot().then((): Promise<string> => {
-		return fetchThenDecrypt(url).then((path: string): string => {
+		// 排队期间可能已被别的请求写入磁盘
+		const again = tryDiskCache(id)
+		if (again.length > 0) {
 			releaseCoverSlot()
-			memCache.set(url, path)
-			inflight.set(url, null)
+			memCache.set(id, again)
+			inflight.set(id, null)
+			return Promise.resolve(again)
+		}
+		return downloadThenDecrypt(url, id).then((path: string): string => {
+			releaseCoverSlot()
+			memCache.set(id, path)
+			inflight.set(id, null)
 			return path
 		}).catch((e: any): string => {
 			releaseCoverSlot()
-			inflight.set(url, null)
+			inflight.set(id, null)
 			throw e
 		})
 	})
-	inflight.set(url, job)
+	inflight.set(id, job)
 	return job
 }
 
-function fetchThenDecrypt(url: string): Promise<string> {
-	const disk = tryDiskCache(url)
-	if (disk.length > 0) {
-		return Promise.resolve(disk)
-	}
+function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		uni.request({
 			url: url,
@@ -96,7 +126,7 @@ function fetchThenDecrypt(url: string): Promise<string> {
 				'User-Agent': 'HuangguoAndroid/1.0',
 				'Accept': '*/*'
 			} as UTSJSONObject,
-			timeout: 25000,
+			timeout: 20000,
 			success: (res) => {
 				const statusCode = res.statusCode ?? 0
 				if (statusCode < 200 || statusCode >= 300) {
@@ -112,7 +142,7 @@ function fetchThenDecrypt(url: string): Promise<string> {
 					const rawB64 = uni.arrayBufferToBase64(buf)
 					const plainB64 = toPlainImageB64(rawB64)
 					const ext = guessExtFromB64(plainB64)
-					const outPath = buildCoverPath(url, ext)
+					const outPath = buildCoverPath(cacheId, ext)
 					const fs = uni.getFileSystemManager()
 					const dir = coverDir()
 					try {
@@ -141,23 +171,24 @@ function coverDir(): string {
 	return uni.env.USER_DATA_PATH + '/hg_covers'
 }
 
-function urlKey(url: string): string {
+function urlKey(identity: string): string {
 	let h = 0
-	for (let i = 0; i < url.length; i++) {
-		h = ((h << 5) - h) + url.charCodeAt(i)
+	for (let i = 0; i < identity.length; i++) {
+		h = ((h << 5) - h) + identity.charCodeAt(i)
 		h = h | 0
 	}
 	const n = h < 0 ? -h : h
 	return n.toString(16)
 }
 
-function buildCoverPath(url: string, ext: string): string {
-	return coverDir() + '/hg_' + urlKey(url) + ext
+function buildCoverPath(identity: string, ext: string): string {
+	return coverDir() + '/hg_' + urlKey(identity) + ext
 }
 
-function tryDiskCache(url: string): string {
-	const key = urlKey(url)
-	const exts = ['.jpg', '.png', '.webp', '.gif'] as string[]
+function tryDiskCache(identity: string): string {
+	const key = urlKey(identity)
+	// jpg 占绝大多数，先探再探其余，减少 sync IO
+	const exts = ['.jpg', '.webp', '.png', '.gif'] as string[]
 	const fs = uni.getFileSystemManager()
 	for (let i = 0; i < exts.length; i++) {
 		const p = coverDir() + '/hg_' + key + exts[i]

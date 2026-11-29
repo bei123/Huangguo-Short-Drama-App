@@ -1,7 +1,8 @@
-import { publicGet, dynamicGet, userGet } from '../http/client.uts'
+import { publicGet, dynamicGet, userGet, plainGetText } from '../http/client.uts'
+import { getHgBaseUrl, resolveCoverUrl } from '../http/config.uts'
 import { SortItem, TagHot, SuggestResult } from '../models/extra.uts'
-import { PageResult, VideoCard } from '../models/video.uts'
-import { parseCardPage, parseVideoCard } from './parse.uts'
+import { PageResult, VideoCard, RankItem } from '../models/video.uts'
+import { parseCardPage, parseVideoCard, parseRanks } from './parse.uts'
 
 function readNum(obj: UTSJSONObject, key: string, fallback: number = 0): number {
 	const n = obj.getNumber(key)
@@ -45,12 +46,500 @@ export async function fetchVideosBySort(route: string, page: number): Promise<Pa
 }
 
 export async function fetchOriginalVideos(page: number): Promise<PageResult<VideoCard>> {
-	const res = await publicGet('/api/videos?is_original=1&page=' + page + '&size=20')
+	// 与官网首页「黄果原创」一致：is_original=1 + sort=new（不加 sort 是热度序，会对不上）
+	const res = await publicGet('/api/videos?is_original=1&sort=new&page=' + page + '&size=20')
 	const data = res.getJSON('data')
 	if (data == null) {
 		return { items: [] as VideoCard[], page: 1, pages: 1, total: 0 } as PageResult<VideoCard>
 	}
 	return parseCardPage(data!)
+}
+
+/** 从 HTML 片段中按出现顺序提取 data-track-item-id */
+function parseTrackIds(slice: string): string[] {
+	const out: string[] = [] as string[]
+	const key = 'data-track-item-id="'
+	let from = 0
+	while (true) {
+		const i = slice.indexOf(key, from)
+		if (i < 0) {
+			break
+		}
+		const s = i + key.length
+		const e = slice.indexOf('"', s)
+		if (e < 0) {
+			break
+		}
+		const id = slice.substring(s, e)
+		if (id.length > 0) {
+			let exists = false
+			for (let k = 0; k < out.length; k++) {
+				if (out[k] == id) {
+					exists = true
+					break
+				}
+			}
+			if (!exists) {
+				out.push(id)
+			}
+		}
+		from = e + 1
+	}
+	return out
+}
+
+function sliceBetween(html: string, startMark: string, endMark: string): string {
+	const start = html.indexOf(startMark)
+	if (start < 0) {
+		return ''
+	}
+	let end = html.indexOf(endMark, start + startMark.length)
+	if (end < 0) {
+		end = start + 120000
+		if (end > html.length) {
+			end = html.length
+		}
+	}
+	return html.substring(start, end)
+}
+
+/** 官网首页「精选推荐」作品 id（SSR，无独立 API） */
+function parseHomeFeaturedIds(html: string): string[] {
+	return parseTrackIds(sliceBetween(html, 'hg-home-featured-grid', '最近上新'))
+}
+
+/** 官网首页「热播短剧」作品 id（SSR，顺序与 /api/ranks/hot 不同） */
+function parseHomeHotIds(html: string): string[] {
+	return parseTrackIds(sliceBetween(html, '>热播短剧</h2>', '专题推荐'))
+}
+
+async function resolveCardsByIds(ids: string[], byId: Map<string, VideoCard>, tag: string): Promise<VideoCard[]> {
+	const out: VideoCard[] = [] as VideoCard[]
+	let detailBudget = 4
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i]
+		const hit = byId.get(id)
+		if (hit != null) {
+			out.push(hit!)
+			continue
+		}
+		if (detailBudget <= 0) {
+			continue
+		}
+		detailBudget--
+		try {
+			const detailRes = await dynamicGet('/api/videos/' + encodeURIComponent(id))
+			const d = detailRes.getJSON('data')
+			if (d != null) {
+				const card = parseVideoCard(d!)
+				byId.set(id, card)
+				out.push(card)
+			}
+		} catch (e) {
+			console.log('[' + tag + '] detail fail ' + id + ' ' + e)
+		}
+	}
+	return out
+}
+
+/**
+ * 一次拉首页 HTML，同时解析精选 + 热播（避免两轮 SSR 请求）。
+ * 池子：原创新片 / 热播接口 / 推荐接口并行。
+ */
+export async function fetchHomeSsrRows(): Promise<{ featured: VideoCard[], hot: VideoCard[] }> {
+	const empty = { featured: [] as VideoCard[], hot: [] as VideoCard[] }
+	let html = ''
+	try {
+		html = await plainGetText(getHgBaseUrl() + '/')
+	} catch (e) {
+		console.log('[home-ssr] html fail ' + e)
+		return empty
+	}
+	const featuredIds = parseHomeFeaturedIds(html)
+	const hotIds = parseHomeHotIds(html)
+	if (featuredIds.length == 0 && hotIds.length == 0) {
+		return empty
+	}
+	const byId = new Map<string, VideoCard>()
+	// 三路并行灌池；不用 Promise.all（UTS 兼容性不稳）
+	let left = 3
+	await new Promise<void>((resolve) => {
+		const done = () => {
+			left--
+			if (left <= 0) {
+				resolve()
+			}
+		}
+		publicGet('/api/videos?is_original=1&sort=new&page=1&size=50').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const page = parseCardPage(data!)
+				for (let i = 0; i < page.items.length; i++) {
+					byId.set(page.items[i].id, page.items[i])
+				}
+			}
+			done()
+		}).catch((e: any) => {
+			console.log('[home-ssr] original fail ' + e)
+			done()
+		})
+		publicGet('/api/ranks/hot').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const ranks = parseRanks(data!)
+				for (let i = 0; i < ranks.length; i++) {
+					const r = ranks[i]
+					if (byId.has(r.videoId)) {
+						continue
+					}
+					byId.set(r.videoId, {
+						id: r.videoId,
+						title: r.title,
+						cover: r.cover,
+						score: r.score,
+						hot: r.metricValue,
+						episodeCount: r.episodeCount,
+						isFinished: r.isFinished,
+						tags: r.tags,
+						desc: '',
+						badge: r.rank > 0 && r.rank <= 3 ? ('TOP' + r.rank) : '',
+						durationSec: 0,
+						cateId: ''
+					} as VideoCard)
+				}
+			}
+			done()
+		}).catch((e: any) => {
+			console.log('[home-ssr] ranks fail ' + e)
+			done()
+		})
+		publicGet('/api/home/recommends?page=1').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const page = parseCardPage(data!)
+				for (let i = 0; i < page.items.length; i++) {
+					const c = page.items[i]
+					if (!byId.has(c.id)) {
+						byId.set(c.id, c)
+					}
+				}
+			}
+			done()
+		}).catch((e: any) => {
+			console.log('[home-ssr] recommends fail ' + e)
+			done()
+		})
+	})
+	const featured = await resolveCardsByIds(featuredIds, byId, 'featured')
+	const hot = await resolveCardsByIds(hotIds, byId, 'home-hot')
+	return { featured: featured, hot: hot }
+}
+
+export async function fetchHomeFeatured(): Promise<VideoCard[]> {
+	const rows = await fetchHomeSsrRows()
+	return rows.featured
+}
+
+export async function fetchHomeHot(): Promise<VideoCard[]> {
+	const rows = await fetchHomeSsrRows()
+	return rows.hot
+}
+
+function attrAfter(html: string, key: string, from: number, until: number): string {
+	const i = html.indexOf(key, from)
+	if (i < 0 || i >= until) {
+		return ''
+	}
+	const s = i + key.length
+	const e = html.indexOf('"', s)
+	if (e < 0 || e > until) {
+		return ''
+	}
+	return html.substring(s, e)
+}
+
+function textBetween(html: string, open: string, close: string, from: number, until: number): string {
+	const i = html.indexOf(open, from)
+	if (i < 0 || i >= until) {
+		return ''
+	}
+	const s = i + open.length
+	const e = html.indexOf(close, s)
+	if (e < 0 || e > until) {
+		return ''
+	}
+	return html.substring(s, e).trim()
+}
+
+/** 解析官网 /recommend 页「全部推荐作品」卡片（无独立列表 API，SSR） */
+function parseRecommendCardsFromHtml(html: string): VideoCard[] {
+	let start = html.indexOf('全部推荐作品')
+	if (start < 0) {
+		start = html.indexOf('hg-card-grid')
+	}
+	if (start < 0) {
+		return [] as VideoCard[]
+	}
+	let end = html.indexOf('pagination', start)
+	if (end < 0) {
+		end = html.indexOf('分页', start)
+	}
+	if (end < 0) {
+		end = html.length
+	}
+	const slice = html.substring(start, end)
+	const out: VideoCard[] = [] as VideoCard[]
+	// 必须用完整 class，避免命中 hg-drama-card__cover 等子类名
+	const cardMark = 'class="hg-drama-card"'
+	let from = 0
+	while (true) {
+		const i = slice.indexOf(cardMark, from)
+		if (i < 0) {
+			break
+		}
+		let next = slice.indexOf(cardMark, i + cardMark.length)
+		if (next < 0) {
+			next = slice.length
+		}
+		const id = attrAfter(slice, 'data-track-item-id="', i, next)
+		const title = attrAfter(slice, 'data-track-item-name="', i, next)
+		let cover = attrAfter(slice, 'data-src="', i, next)
+		if (cover.length == 0) {
+			cover = attrAfter(slice, 'src="', i, next)
+		}
+		const scoreRaw = textBetween(slice, 'hg-drama-card__score">', '</', i, next)
+		let score = 0
+		if (scoreRaw.length > 0) {
+			const num = parseFloat(scoreRaw.replace('分', ''))
+			if (!isNaN(num)) {
+				score = num
+			}
+		}
+		const epRaw = textBetween(slice, 'hg-drama-card__episode">', '</', i, next)
+		let episodeCount = 0
+		if (epRaw.length > 0) {
+			// 「更新至12集」/「全20集」
+			let digits = ''
+			for (let c = 0; c < epRaw.length; c++) {
+				const ch = epRaw.substring(c, c + 1)
+				if (ch >= '0' && ch <= '9') {
+					digits += ch
+				} else if (digits.length > 0) {
+					break
+				}
+			}
+			if (digits.length > 0) {
+				episodeCount = parseInt(digits) as number
+			}
+		}
+		const isFinished = epRaw.indexOf('全') >= 0
+		let badge = ''
+		if (slice.substring(i, next).indexOf('badge--hot') >= 0) {
+			badge = '热播'
+		} else if (slice.substring(i, next).indexOf('badge--new') >= 0) {
+			badge = '新片'
+		} else if (slice.substring(i, next).indexOf('>原创<') >= 0) {
+			badge = '原创'
+		}
+		if (id.length > 0 && title.length > 0) {
+			out.push({
+				id: id,
+				title: title,
+				cover: resolveCoverUrl(cover),
+				score: score,
+				hot: 0,
+				episodeCount: episodeCount,
+				isFinished: isFinished,
+				tags: [] as string[],
+				desc: '',
+				badge: badge,
+				durationSec: 0,
+				cateId: ''
+			} as VideoCard)
+		}
+		from = next
+	}
+	return out
+}
+
+function parseRecommendMaxPage(html: string): number {
+	let max = 1
+	const key = '/recommend/'
+	let from = 0
+	while (true) {
+		const i = html.indexOf(key, from)
+		if (i < 0) {
+			break
+		}
+		const s = i + key.length
+		const e = html.indexOf('/', s)
+		if (e > s) {
+			const n = parseInt(html.substring(s, e))
+			if (!isNaN(n) && n > max) {
+				max = n
+			}
+		}
+		from = s
+	}
+	return max
+}
+
+function parseHeatNumber(raw: string): number {
+	const t = raw.trim().toUpperCase()
+	if (t.length == 0) {
+		return 0
+	}
+	let mult = 1
+	let numPart = t
+	if (t.indexOf('W') >= 0 || t.indexOf('万') >= 0) {
+		mult = 10000
+		numPart = t.replace('W', '').replace('万', '')
+	} else if (t.indexOf('K') >= 0 || t.indexOf('千') >= 0) {
+		mult = 1000
+		numPart = t.replace('K', '').replace('千', '')
+	}
+	const n = parseFloat(numPart)
+	if (isNaN(n)) {
+		return 0
+	}
+	return (n * mult) as number
+}
+
+/** 解析官网 /ranks/{type}/ SSR 榜单（与 /api/ranks/{type} 顺序不一致） */
+function parseSiteRankItems(html: string): RankItem[] {
+	const mark = 'class="hg-rank-list"'
+	const start = html.indexOf(mark)
+	if (start < 0) {
+		return [] as RankItem[]
+	}
+	let end = html.indexOf('class="hg-faq"', start)
+	if (end < 0) {
+		end = html.indexOf('>FAQ<', start)
+	}
+	if (end < 0) {
+		end = html.length
+	}
+	const slice = html.substring(start, end)
+	const out: RankItem[] = [] as RankItem[]
+	const itemMark = 'data-rank-item'
+	let from = 0
+	while (true) {
+		const i = slice.indexOf(itemMark, from)
+		if (i < 0) {
+			break
+		}
+		let next = slice.indexOf(itemMark, i + itemMark.length)
+		if (next < 0) {
+			next = slice.length
+		}
+		const id = attrAfter(slice, 'data-track-id="', i, next)
+		let title = attrAfter(slice, 'data-track-title="', i, next)
+		if (title.length == 0) {
+			title = textBetween(slice, 'hg-rank-item__title"><a href="/video/' + id + '/">', '</a>', i, next)
+		}
+		let cover = attrAfter(slice, 'data-src="', i, next)
+		if (cover.length == 0) {
+			cover = attrAfter(slice, 'src="', i, next)
+		}
+		const epRaw = textBetween(slice, 'hg-rank-item__ep">', '</', i, next)
+		let episodeCount = 0
+		let digits = ''
+		for (let c = 0; c < epRaw.length; c++) {
+			const ch = epRaw.substring(c, c + 1)
+			if (ch >= '0' && ch <= '9') {
+				digits += ch
+			} else if (digits.length > 0) {
+				break
+			}
+		}
+		if (digits.length > 0) {
+			episodeCount = parseInt(digits) as number
+		}
+		let score = 0
+		// 评分在 tags 末尾，形如 ...>9.5分</span>
+		const fenIdx = slice.indexOf('分</span>', i)
+		if (fenIdx >= 0 && fenIdx < next) {
+			let numStr = ''
+			for (let c = fenIdx - 1; c >= i; c--) {
+				const ch = slice.substring(c, c + 1)
+				if ((ch >= '0' && ch <= '9') || ch == '.') {
+					numStr = ch + numStr
+				} else if (numStr.length > 0) {
+					break
+				}
+			}
+			const sn = parseFloat(numStr)
+			if (!isNaN(sn)) {
+				score = sn
+			}
+		}
+		const heatRaw = textBetween(slice, 'hg-rank-item__heat-value">', '</', i, next)
+		const cateName = attrAfter(slice, 'data-track-type-name="', i, next)
+		if (id.length > 0 && title.length > 0) {
+			out.push({
+				rank: out.length + 1,
+				videoId: id,
+				title: title,
+				cover: resolveCoverUrl(cover),
+				cateName: cateName,
+				episodeCount: episodeCount,
+				isFinished: epRaw.indexOf('全') >= 0,
+				score: score,
+				tags: [] as string[],
+				metricLabel: heatRaw.length > 0 ? ('热度 ' + heatRaw) : '热度',
+				metricValue: parseHeatNumber(heatRaw)
+			} as RankItem)
+		}
+		from = next
+		if (out.length >= 20) {
+			break
+		}
+	}
+	return out
+}
+
+/**
+ * 官网排行榜页 /ranks/{hot|recommend|potential}/
+ * SSR 顺序与 /api/ranks/* 不同，优先读页面。
+ */
+export async function fetchSiteRanks(type: string): Promise<RankItem[]> {
+	let route = type
+	if (route.length == 0) {
+		route = 'hot'
+	}
+	const html = await plainGetText(getHgBaseUrl() + '/ranks/' + encodeURIComponent(route) + '/')
+	const items = parseSiteRankItems(html)
+	if (items.length > 0) {
+		return items
+	}
+	// 回退 API
+	const res = await publicGet('/api/ranks/' + encodeURIComponent(route))
+	const data = res.getJSON('data')
+	if (data == null) {
+		return [] as RankItem[]
+	}
+	return parseRanks(data!)
+}
+
+/** 官网 /recommend 热门推荐列表（对应首页精选「更多」） */
+export async function fetchRecommendPage(page: number): Promise<PageResult<VideoCard>> {
+	const path = page <= 1 ? '/recommend' : ('/recommend/' + page + '/')
+	const html = await plainGetText(getHgBaseUrl() + path)
+	const items = parseRecommendCardsFromHtml(html)
+	let pages = parseRecommendMaxPage(html)
+	if (pages < page) {
+		pages = page
+	}
+	// 本页仍满且 pager 没写更大页码时，允许再探一页
+	if (items.length >= 28 && pages <= page) {
+		pages = page + 1
+	}
+	return {
+		items: items,
+		page: page,
+		pages: pages,
+		total: 0
+	} as PageResult<VideoCard>
 }
 
 export async function fetchAllVideos(page: number): Promise<PageResult<VideoCard>> {

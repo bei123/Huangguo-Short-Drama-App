@@ -39,7 +39,7 @@
 	import { fetchLatest, fetchCategoryVideos } from '../../common/api/huangguo.uts'
 	import {
 		fetchVideosBySort, fetchOriginalVideos, fetchLongVideos,
-		fetchVideosByTag, fetchAllVideos
+		fetchVideosByTag, fetchAllVideos, fetchRecommendPage
 	} from '../../common/api/content.uts'
 	import { VideoCard } from '../../common/models/video.uts'
 	import { refreshLayout, gridCardSize } from '../../common/ui/layout.uts'
@@ -101,6 +101,13 @@
 		}
 		if (mode.value == 'original') {
 			const res = await fetchOriginalVideos(p)
+			page.value = res.page
+			pages.value = res.pages > 0 ? res.pages : pages.value
+			lastPageCount.value = res.items.length
+			return res.items
+		}
+		if (mode.value == 'recommend') {
+			const res = await fetchRecommendPage(p)
 			page.value = res.page
 			pages.value = res.pages > 0 ? res.pages : pages.value
 			lastPageCount.value = res.items.length

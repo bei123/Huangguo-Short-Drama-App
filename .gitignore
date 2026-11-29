@@ -1,4 +1,5 @@
 unpackage/
+.tmp-pack/
 SSL/
 *.log
 .hbuilderx/

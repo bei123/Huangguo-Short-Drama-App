@@ -92,8 +92,8 @@
 		<!-- #endif -->
 
 		<!-- 半屏线路面板 -->
-		<view v-if="lineSheetOpen" class="sheet-mask" @click="closeLineSheet">
-			<view class="sheet" :style="sheetStyle" @click.stop="noop">
+		<view v-if="lineSheetOpen" class="sheet-mask" :style="sheetMaskStyle" @click="closeLineSheet">
+			<view class="sheet" :style="sheetLiveStyle" @click.stop="noop">
 				<view class="sheet-handle-wrap">
 					<view class="sheet-handle"></view>
 				</view>
@@ -150,6 +150,7 @@
 		measureAllEndpoints,
 		switchToEndpoint
 	} from '../../common/http/endpoint-probe.uts'
+	import { EASE_DRAWER, EASE_OUT, DUR_SHEET_IN, DUR_SHEET_OUT, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 
 	refreshLayout()
 	const pagePadStyle = ref(pagePadBottomStyle(16, 16))
@@ -169,12 +170,33 @@
 	const lines = ref<EndpointLatency[]>([] as EndpointLatency[])
 	const lineMeasuring = ref(false)
 	const lineSheetOpen = ref(false)
+	const lineSheetAnimOn = ref(false)
+	let lineSheetClosing = false
+	let lineSheetTimer: number = 0
+	let lineSheetTransMs = 0
+	let lineSheetMaskAlpha = 0.0
 	const currentHost = ref(hostOf(getHgBaseUrl()))
 	// 打开时隐藏原生 Tab，面板贴底；底距只留手势条
 	const sheetH = ref(Math.floor(getWindowHeight() * 0.55))
 	const sheetSafeBot = ref(Math.max(16, getSafeBottom()))
 	const sheetStyle = ref('height:' + sheetH.value + 'px;margin-bottom:0px')
+	const sheetLiveStyle = ref(sheetStyle.value)
+	const sheetMaskStyle = ref('opacity:0;background-color:rgba(0,0,0,0.55)')
 	const sheetListPadStyle = ref('padding-bottom:' + (sheetSafeBot.value + 8) + 'px')
+
+	function refreshLineSheetStyles() {
+		const ease = lineSheetTransMs > 0 ? EASE_DRAWER : 'linear'
+		let sheet = sheetStyle.value
+		sheet += ';transition-property:transform;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + ease + ';'
+		if (!lineSheetAnimOn.value) {
+			sheet += 'transform:translate(0px,' + sheetH.value + 'px);'
+		} else {
+			sheet += 'transform:translate(0px,0px);'
+		}
+		sheetLiveStyle.value = sheet
+		const maskEase = lineSheetTransMs > 0 ? EASE_OUT : 'linear'
+		sheetMaskStyle.value = 'opacity:' + lineSheetMaskAlpha.toFixed(2) + ';background-color:rgba(0,0,0,0.55);transition-property:opacity;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + maskEase + ';'
+	}
 
 	function syncLayoutStyles() {
 		refreshLayout()
@@ -184,6 +206,7 @@
 		sheetH.value = Math.floor(getWindowHeight() * 0.55)
 		sheetSafeBot.value = Math.max(16, getSafeBottom())
 		sheetStyle.value = 'height:' + sheetH.value + 'px;margin-bottom:0px'
+		refreshLineSheetStyles()
 		sheetListPadStyle.value = 'padding-bottom:' + (sheetSafeBot.value + 8) + 'px'
 	}
 
@@ -243,7 +266,17 @@
 	}
 
 	function openLineSheet() {
+		if (lineSheetClosing) {
+			return
+		}
+		clearTimer(lineSheetTimer)
+		lineSheetTimer = 0
+		lineSheetClosing = false
+		lineSheetTransMs = 0
+		lineSheetMaskAlpha = 0
+		lineSheetAnimOn.value = false
 		lineSheetOpen.value = true
+		refreshLineSheetStyles()
 		try {
 			uninstallLiquidTabBar()
 		} catch (_) { }
@@ -251,16 +284,45 @@
 		if (lines.value.length == 0) {
 			refreshLines()
 		}
+		lineSheetTimer = afterFrame(() => {
+			lineSheetTransMs = DUR_SHEET_IN
+			lineSheetMaskAlpha = 1
+			lineSheetAnimOn.value = true
+			refreshLineSheetStyles()
+			lineSheetTimer = 0
+		})
 	}
 
-	function closeLineSheet() {
+	function finishCloseLineSheet() {
+		clearTimer(lineSheetTimer)
+		lineSheetTimer = 0
 		const wasOpen = lineSheetOpen.value
 		lineSheetOpen.value = false
+		lineSheetAnimOn.value = false
+		lineSheetClosing = false
+		lineSheetTransMs = 0
+		lineSheetMaskAlpha = 0
+		refreshLineSheetStyles()
 		if (wasOpen) {
 			try {
 				syncLiquidTabIndex('/pages/mine/mine')
 			} catch (_) { }
 		}
+	}
+
+	function closeLineSheet() {
+		if (!lineSheetOpen.value || lineSheetClosing) {
+			return
+		}
+		lineSheetClosing = true
+		lineSheetTransMs = DUR_SHEET_OUT
+		lineSheetMaskAlpha = 0
+		lineSheetAnimOn.value = false
+		refreshLineSheetStyles()
+		clearTimer(lineSheetTimer)
+		lineSheetTimer = afterMs(DUR_SHEET_OUT, () => {
+			finishCloseLineSheet()
+		})
 	}
 
 	async function refreshLines() {

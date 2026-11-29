@@ -113,7 +113,9 @@
 				"navigationBarTitleText": "详情",
 				"navigationBarBackgroundColor": "#12141a",
 				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"backgroundColor": "#12141a",
+				"navigationStyle": "custom",
+				"pageOrientation": "portrait"
 			}
 		},
 		{

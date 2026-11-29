@@ -172,3 +172,38 @@ function plainGet(url: string): Promise<UTSJSONObject> {
 		})
 	})
 }
+
+/** 拉取官网 HTML（用于对齐 SSR 精选等无独立 API 的区块） */
+export function plainGetText(url: string): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		uni.request({
+			url: url,
+			method: 'GET',
+			header: {
+				'Accept': 'text/html',
+				'Referer': HG_REFERER
+			} as UTSJSONObject,
+			timeout: 5000,
+			success: (res) => {
+				const code = res.statusCode ?? 0
+				if (code < 200 || code >= 300) {
+					reject(new Error('http ' + code))
+					return
+				}
+				const data = res.data
+				if (data == null) {
+					reject(new Error('empty body'))
+					return
+				}
+				if (typeof data == 'string') {
+					resolve(data as string)
+					return
+				}
+				resolve('' + data)
+			},
+			fail: (err) => {
+				reject(new Error(err.errMsg ?? 'network fail'))
+			}
+		})
+	})
+}

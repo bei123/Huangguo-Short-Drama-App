@@ -89,7 +89,7 @@
 							<view class="quick-badge quick-badge-latest">
 								<image class="quick-icon" src="/static/quick/latest.png" mode="aspectFit"></image>
 							</view>
-							<text class="quick-label">更新</text>
+							<text class="quick-label">上新</text>
 						</view>
 					</view>
 
@@ -102,9 +102,30 @@
 						</view>
 					</scroll-view>
 
-					<view class="section">
+					<!-- 与官网首页一致：黄果原创 → 精选推荐 → 最近上新 → 热播短剧 → 专题 -->
+					<view v-if="originals.length > 0" class="section">
+						<view class="section-head">
+							<text class="section-title" :style="sectionFontStyle">黄果原创</text>
+							<text class="section-more" @click="goOriginal">更多</text>
+						</view>
+						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
+							<hg-video-card
+								v-for="item in originals"
+								:key="'og-' + item.id"
+								:id="item.id"
+								:title="item.title"
+								:cover="item.cover"
+								:score="item.score"
+								:badge="item.badge"
+								:sub="epText(item.episodeCount, item.isFinished)"
+							></hg-video-card>
+						</scroll-view>
+					</view>
+
+					<view v-if="featured.length > 0" class="section">
 						<view class="section-head">
 							<text class="section-title" :style="sectionFontStyle">精选推荐</text>
+							<text class="section-more" @click="goFeaturedMore">更多</text>
 						</view>
 						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
 							<hg-video-card
@@ -120,9 +141,9 @@
 						</scroll-view>
 					</view>
 
-					<view class="section">
+					<view v-if="latest.length > 0" class="section">
 						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">最近更新</text>
+							<text class="section-title" :style="sectionFontStyle">最近上新</text>
 							<text class="section-more" @click="goLatest">更多</text>
 						</view>
 						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
@@ -139,9 +160,28 @@
 						</scroll-view>
 					</view>
 
+					<view v-if="hotList.length > 0" class="section">
+						<view class="section-head">
+							<text class="section-title" :style="sectionFontStyle">热播短剧</text>
+							<text class="section-more" @click="goRank">更多</text>
+						</view>
+						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
+							<hg-video-card
+								v-for="item in hotList"
+								:key="'ht-' + item.id"
+								:id="item.id"
+								:title="item.title"
+								:cover="item.cover"
+								:score="item.score"
+								:badge="item.badge"
+								:sub="epText(item.episodeCount, item.isFinished)"
+							></hg-video-card>
+						</scroll-view>
+					</view>
+
 					<view v-if="topicRec.length > 0" class="section">
 						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">精选专题</text>
+							<text class="section-title" :style="sectionFontStyle">专题推荐</text>
 							<text class="section-more" @click="goTopics">更多</text>
 						</view>
 						<scroll-view class="topic-row" direction="horizontal" :show-scrollbar="false">
@@ -150,24 +190,6 @@
 								<text class="topic-title">{{t.title}}</text>
 								<text class="topic-sub">{{t.videoCount}} 部作品</text>
 							</view>
-						</scroll-view>
-					</view>
-
-					<view v-for="cate in cateRec" :key="'cg-' + cate.cateId" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">{{cate.cateName}}</text>
-						</view>
-						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
-							<hg-video-card
-								v-for="item in cate.videos"
-								:key="'cg-' + cate.cateId + '-' + item.id"
-								:id="item.id"
-								:title="item.title"
-								:cover="item.cover"
-								:score="item.score"
-								:badge="item.badge"
-								:sub="epText(item.episodeCount, item.isFinished)"
-							></hg-video-card>
 						</scroll-view>
 					</view>
 				</template>
@@ -181,9 +203,10 @@
 </template>
 
 <script setup lang="uts">
-	import { fetchHome, fetchSearch, fetchVideoDetail } from '../../common/api/huangguo.uts'
+	import { fetchHome, fetchSearch, fetchVideoDetail, fetchRanks } from '../../common/api/huangguo.uts'
+	import { fetchOriginalVideos, fetchHomeSsrRows } from '../../common/api/content.uts'
 	import { ensureEndpointReady, onProbeProgress, isProbeDone, ProbeProgress } from '../../common/http/endpoint-probe.uts'
-	import { HomeBanner, VideoCard, CateRec, TopicLite } from '../../common/models/video.uts'
+	import { HomeBanner, VideoCard, CateRec, TopicLite, RankItem } from '../../common/models/video.uts'
 	import { installLiquidTabBar, syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
 	import {
 		getWindowWidth, getStatusBarHeight, getTabBottomGap, refreshLayout
@@ -221,10 +244,13 @@
 	const probeHost = ref('')
 	const errorText = ref('')
 	const banners = ref<HomeBanner[]>([] as HomeBanner[])
+	const originals = ref<VideoCard[]>([] as VideoCard[])
 	const featured = ref<VideoCard[]>([] as VideoCard[])
 	const latest = ref<VideoCard[]>([] as VideoCard[])
-	const cateRec = ref<CateRec[]>([] as CateRec[])
+	const hotList = ref<VideoCard[]>([] as VideoCard[])
 	const topicRec = ref<TopicLite[]>([] as TopicLite[])
+	// 与官网首屏横滑量接近，少挂封面减轻解密排队
+	const HOME_ROW_SIZE = 8
 
 	onProbeProgress((p: ProbeProgress) => {
 		// 内容已出来后不再改提示，避免「探测中」盖在首页上
@@ -275,7 +301,19 @@
 
 	function goLatest() {
 		uni.navigateTo({
-			url: '/pages/list/list?mode=latest&title=' + encodeURIComponent('最近更新')
+			url: '/pages/list/list?mode=latest&title=' + encodeURIComponent('最近上新')
+		})
+	}
+
+	function goOriginal() {
+		uni.navigateTo({
+			url: '/pages/list/list?mode=original&title=' + encodeURIComponent('黄果原创')
+		})
+	}
+
+	function goFeaturedMore() {
+		uni.navigateTo({
+			url: '/pages/list/list?mode=recommend&title=' + encodeURIComponent('热门推荐')
 		})
 	}
 
@@ -284,9 +322,42 @@
 	}
 
 	function goRank() {
+		// 对应官网 /ranks/hot/
 		uni.navigateTo({
 			url: '/pages/rank/rank?type=hot&title=' + encodeURIComponent('热播榜')
 		})
+	}
+
+	function takeCards(list: VideoCard[], max: number): VideoCard[] {
+		if (list.length <= max) {
+			return list
+		}
+		const out: VideoCard[] = [] as VideoCard[]
+		for (let i = 0; i < max; i++) {
+			out.push(list[i])
+		}
+		return out
+	}
+
+	function rankToCard(r: RankItem): VideoCard {
+		let badge = ''
+		if (r.rank > 0 && r.rank <= 3) {
+			badge = 'TOP' + r.rank
+		}
+		return {
+			id: r.videoId,
+			title: r.title,
+			cover: r.cover,
+			score: r.score,
+			hot: r.metricValue,
+			episodeCount: r.episodeCount,
+			isFinished: r.isFinished,
+			tags: r.tags,
+			desc: '',
+			badge: badge,
+			durationSec: 0,
+			cateId: ''
+		} as VideoCard
 	}
 
 	function openTopic(slug: string, title: string) {
@@ -452,7 +523,7 @@
 
 	async function reload() {
 		// 已有内容时不要 loading=true，否则整表卸载会触发 Vapor itemId 空指针
-		const soft = featured.value.length > 0 || latest.value.length > 0 || banners.value.length > 0
+		const soft = featured.value.length > 0 || latest.value.length > 0 || originals.value.length > 0 || banners.value.length > 0
 		if (!soft) {
 			loading.value = true
 		}
@@ -462,44 +533,44 @@
 			await ensureEndpointReady()
 			loadHint.value = '加载首页…'
 			const data = await fetchHome()
+			// 先用接口 featured 占位；下方用官网 SSR 精选覆盖
 			featured.value = data.featured
 			latest.value = data.latest
-			const cates: CateRec[] = [] as CateRec[]
-			for (let i = 0; i < data.cateRec.length; i++) {
-				const cn = data.cateRec[i].cateName
-				if (cn.indexOf('魔改') >= 0 || cn.indexOf('换脸') >= 0) {
-					continue
-				}
-				cates.push(data.cateRec[i])
-			}
-			// 首屏先挂 2 行分类，其余空闲再补，减轻封面解密洪峰
-			const firstBatch: CateRec[] = [] as CateRec[]
-			const restBatch: CateRec[] = [] as CateRec[]
-			for (let i = 0; i < cates.length; i++) {
-				if (i < 2) {
-					firstBatch.push(cates[i])
-				} else {
-					restBatch.push(cates[i])
-				}
-			}
-			cateRec.value = firstBatch
 			topicRec.value = data.topicRec
-			const filled = fillBannerTitlesLocal(data.banners, data.featured, data.latest, cates)
+			const filled = fillBannerTitlesLocal(data.banners, data.featured, data.latest, data.cateRec)
 			banners.value = filled
 			fillBannerTitlesRemote(filled)
-			if (restBatch.length > 0) {
-				setTimeout(() => {
-					const merged = cateRec.value.slice(0)
-					for (let i = 0; i < restBatch.length; i++) {
-						merged.push(restBatch[i])
-					}
-					cateRec.value = merged
-				}, 80)
-			}
+			loading.value = false
+			// 精选+热播共用一次首页 HTML；原创并行
+			fetchHomeSsrRows().then((rows) => {
+				if (rows.featured.length > 0) {
+					featured.value = takeCards(rows.featured, HOME_ROW_SIZE)
+				}
+				if (rows.hot.length > 0) {
+					hotList.value = takeCards(rows.hot, HOME_ROW_SIZE)
+				} else {
+					fetchRanks('hot').then((ranks) => {
+						const fallback: VideoCard[] = [] as VideoCard[]
+						const n = ranks.length < HOME_ROW_SIZE ? ranks.length : HOME_ROW_SIZE
+						for (let i = 0; i < n; i++) {
+							fallback.push(rankToCard(ranks[i]))
+						}
+						hotList.value = fallback
+					}).catch((e2: any) => {
+						console.log('[home] hot ranks fail ' + e2)
+					})
+				}
+			}).catch((e: any) => {
+				console.log('[home] ssr rows fail ' + e)
+			})
+			fetchOriginalVideos(1).then((res) => {
+				originals.value = takeCards(res.items, HOME_ROW_SIZE)
+			}).catch((e: any) => {
+				console.log('[home] original fail ' + e)
+			})
 		} catch (e) {
 			errorText.value = '首页加载失败，点击重试'
 			console.log('[home] fail ' + e)
-		} finally {
 			loading.value = false
 		}
 	}

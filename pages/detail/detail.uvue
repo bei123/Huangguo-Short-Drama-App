@@ -1,5 +1,13 @@
 <template>
 	<view class="page">
+			<!-- 自定义顶栏：全屏时隐藏，避免横屏仍占一半黑边 -->
+			<view v-if="!customFullscreen" class="detail-nav" :style="detailNavStyle">
+				<view class="detail-nav-back" hover-class="fs-btn-press" @click="goBack">
+					<text class="detail-nav-back-text">‹</text>
+				</view>
+				<text class="detail-nav-title">详情</text>
+				<view class="detail-nav-side"></view>
+			</view>
 			<!-- #ifdef APP-IOS -->
 			<hg-skeleton v-if="loading" kind="detail"></hg-skeleton>
 			<!-- #endif -->
@@ -13,22 +21,22 @@
 				<text class="state-action">点击重试</text>
 			</view>
 			<view v-else-if="detail != null" class="main">
-				<!-- 播放器固定顶部，不随下方内容滚动 -->
-				<view class="player-block">
-					<view class="player-wrap" :style="{ height: playerH + 'px' }">
+				<!-- 播放器；全屏用窗口像素铺满，避免竖屏缓存高度 -->
+				<view class="player-block" :class="customFullscreen ? 'player-block-fs' : ''" :style="playerBlockStyle">
+					<view class="player-wrap" :class="customFullscreen ? 'player-wrap-fs' : ''" :style="playerWrapStyle">
 						<video
 							v-if="pageVisible && playUrl.length > 0"
 							:key="'detailPlayer-' + playerKey"
 							id="detailPlayer"
 							class="player"
-							:style="{ height: playerH + 'px' }"
+							:style="playerStyle"
 							:src="playUrl"
 							:initial-time="resumeInitialTime"
 							:autoplay="true"
-							:controls="true"
-							:show-center-play-btn="true"
-							:show-play-btn="true"
-							:show-fullscreen-btn="true"
+							:controls="false"
+							:show-center-play-btn="false"
+							:show-play-btn="false"
+							:show-fullscreen-btn="false"
 							:show-progress="false"
 							:show-loading="true"
 							:enable-progress-gesture="false"
@@ -38,14 +46,36 @@
 							@ended="onVideoEnded"
 							@error="onPlayError"
 							@timeupdate="onTimeUpdate"
+							@fullscreenchange="onNativeFullscreenChange"
+						></video>
+						<view v-else class="player-placeholder" :style="playerStyle">
+							<hg-cover :src="detail!.cover" :width="fsCoverW" :height="activePlayerH" :radius="0"></hg-cover>
+							<text class="player-tip">{{playTip}}</text>
+						</view>
+						<!-- 透明手势层：短触暂停/播放，长按 2× -->
+						<view
+							v-if="playUrl.length > 0 && !seeking"
+							class="speed-gesture-layer"
+							:class="customFullscreen ? 'speed-gesture-layer-fs' : ''"
 							@touchstart="onSpeedTouchStart"
 							@touchend="onSpeedTouchEnd"
 							@touchcancel="onSpeedTouchCancel"
 							@longpress="onLongPressSpeed"
-						></video>
-						<view v-else class="player-placeholder" :style="{ height: playerH + 'px' }">
-							<hg-cover :src="detail!.cover" :width="playerW" :height="playerH" :radius="0"></hg-cover>
-							<text class="player-tip">{{playTip}}</text>
+						></view>
+						<!-- 全屏自绘控件 -->
+						<view v-if="customFullscreen && playUrl.length > 0" class="fs-hud">
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="togglePlayPause">
+								<text class="fs-btn-text">{{videoPlaying ? '暂停' : '播放'}}</text>
+							</view>
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="exitCustomFullscreen">
+								<text class="fs-btn-text">退出</text>
+							</view>
+						</view>
+						<view v-else-if="playUrl.length > 0" class="fs-btn" hover-class="fs-btn-press" @click.stop="toggleCustomFullscreen">
+							<text class="fs-btn-text">全屏</text>
+						</view>
+						<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
+							<text class="center-play-icon">▶</text>
 						</view>
 						<view v-if="speedBoost" class="speed-badge">
 							<text class="speed-badge-text">2×</text>
@@ -72,17 +102,37 @@
 						</view>
 						<!-- #ifdef APP-IOS -->
 						<view
-							v-if="playUrl.length > 0 && !videoPlaying && !speedBoost && !seeking"
+							v-if="playUrl.length > 0 && !videoPlaying && !speedBoost && !seeking && !customFullscreen"
 							class="center-play"
 							@click="tapCenterPlay"
 						>
 							<text class="center-play-icon">▶</text>
 						</view>
 						<!-- #endif -->
+						<!-- 全屏进度叠在画面底，不参与纵向占位 -->
+						<view
+							v-if="customFullscreen && pageVisible && playUrl.length > 0"
+							class="prog-wrap prog-wrap-fs"
+							:class="seeking ? 'prog-wrap-on' : ''"
+							@touchstart.stop="onProgStart"
+							@touchmove.stop="onProgMove"
+							@touchend.stop="onProgEnd"
+							@touchcancel.stop="onProgEnd"
+						>
+							<view v-if="seeking" class="prog-times">
+								<text class="prog-time">{{seekPreviewTimeText}}</text>
+								<text class="prog-time">{{formatTime(playDuration)}}</text>
+							</view>
+							<view class="prog-track" :class="seeking ? 'prog-track-on' : ''">
+								<view class="prog-base" :class="seeking ? 'prog-base-on' : ''"></view>
+								<view class="prog-fill" :class="seeking ? 'prog-fill-on' : ''" :style="progFillStyle"></view>
+								<view v-if="seeking" class="prog-thumb" :style="progThumbStyle"></view>
+							</view>
+						</view>
 					</view>
-					<!-- 进度条始终占位：长按加速时不卸载，避免整页高度跳动 -->
+					<!-- 非全屏进度条 -->
 					<view
-						v-if="pageVisible && playUrl.length > 0"
+						v-if="!customFullscreen && pageVisible && playUrl.length > 0"
 						class="prog-wrap"
 						:class="seeking ? 'prog-wrap-on' : ''"
 						@touchstart.stop="onProgStart"
@@ -102,8 +152,8 @@
 					</view>
 				</view>
 
-				<!-- 标题 + 互动固定在播放器下；内容用 Tab 切换，评论即开即见 -->
-				<view class="header-strip">
+				<!-- 标题 + 互动；全屏时卸掉，避免横屏仍占布局 -->
+				<view v-if="!customFullscreen" class="header-strip">
 					<text class="title" :style="titleFontStyle" :max-lines="1">{{detail!.title}}</text>
 					<view class="act-row">
 						<view class="act" :class="liked ? 'act-on' : ''" hover-class="act-hover" @click="toggleLike">
@@ -116,7 +166,7 @@
 							<text class="act-text" :class="showRatePanel || myScore > 0 ? 'act-text-on' : ''">{{myScore > 0 ? (myScore + '星') : '评分'}}</text>
 						</view>
 					</view>
-					<view v-if="showRatePanel" class="rate-panel">
+					<view v-if="showRatePanel" class="rate-panel" :class="rateAnimOn ? 'rate-panel-on' : ''">
 						<text class="rate-hint">轻点选择评分</text>
 						<view class="rate-stars">
 							<text
@@ -148,7 +198,7 @@
 					</view>
 				</view>
 
-				<view class="body-panel" :style="bodyPanelStyle">
+				<view v-if="!customFullscreen" class="body-panel" :style="bodyPanelStyle">
 					<!-- #ifdef APP -->
 					<scroll-view
 						class="body-scroll"
@@ -278,17 +328,36 @@
 	import { isLoggedIn, getUser } from '../../common/auth/session.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
-	import { getWindowWidth, getWindowHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
+	import { DUR_PANEL, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 
 	refreshLayout()
-	const playerW = ref(getWindowWidth())
-	const playerH = ref(Math.floor(playerW.value * 0.56))
 	/** 进度条 / 标题条 / Tab 条；scroll-view 在 App 上需明确像素高才能滚 */
 	const PROG_STRIP_H = 44
 	const HEADER_STRIP_H = 118
 	const CMT_INPUT_H = 56
+	const playerW = ref(getWindowWidth())
+	const playerH = ref(Math.floor(playerW.value * 0.56))
+	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效 */
+	const customFullscreen = ref(false)
+	const DETAIL_NAV_H = 44
+	const detailNavStyle = ref('')
+	const playerBlockStyle = ref('')
+	const playerWrapStyle = ref('')
+	const playerStyle = ref('')
+	const activePlayerH = computed((): number => {
+		if (customFullscreen.value) {
+			const h = getWindowHeight()
+			return h > 0 ? h : playerH.value
+		}
+		return playerH.value
+	})
+	const fsCoverW = computed((): number => {
+		return customFullscreen.value ? getWindowWidth() : playerW.value
+	})
+	let speedTouchAt = 0
 	const bodyPanelStyle = ref('')
 	const bodyScrollStyle = ref('')
 	const titleFontStyle = ref(fontStyle(18))
@@ -297,6 +366,30 @@
 	/** 0简介 1选集 2评论；默认选集，进详情就能换集 */
 	const bodyTab = ref(1)
 	const showRatePanel = ref(false)
+	const rateAnimOn = ref(false)
+	let rateClosing = false
+	let rateAnimTimer: number = 0
+
+	function syncPlayerBoxStyles() {
+		// video 固定 100% 填满容器，只改外层尺寸，避免改 video 宽高触发原生重载
+		playerStyle.value = 'width:100%;height:100%;'
+		if (customFullscreen.value) {
+			const w = getWindowWidth()
+			const h = getWindowHeight()
+			// 旋转未完成时宽仍小于高：先用 100%，避免竖屏像素把画面压到下半屏
+			if (w <= 0 || h <= 0 || w < h) {
+				playerBlockStyle.value = 'width:100%;height:100%;'
+				playerWrapStyle.value = 'width:100%;height:100%;'
+			} else {
+				const box = 'width:' + w + 'px;height:' + h + 'px;'
+				playerBlockStyle.value = box
+				playerWrapStyle.value = box
+			}
+		} else {
+			playerBlockStyle.value = ''
+			playerWrapStyle.value = 'height:' + playerH.value + 'px;'
+		}
+	}
 
 	function syncDetailLayout() {
 		refreshLayout()
@@ -304,10 +397,17 @@
 		playerW.value = getWindowWidth()
 		playerH.value = Math.floor(playerW.value * 0.56)
 		const winH = getWindowHeight()
+		const statusH = getStatusBarHeight()
+		detailNavStyle.value = 'padding-top:' + statusH + 'px;height:' + (statusH + DETAIL_NAV_H) + 'px;'
 		cmtInputPad = Math.max(12, getSafeBottom())
 		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
+		syncPlayerBoxStyles()
+		if (customFullscreen.value) {
+			return
+		}
 		const rateExtra = showRatePanel.value ? 120 : 0
-		const panelH = winH - playerH.value - PROG_STRIP_H - HEADER_STRIP_H - rateExtra
+		const navH = statusH + DETAIL_NAV_H
+		const panelH = winH - navH - playerH.value - PROG_STRIP_H - HEADER_STRIP_H - rateExtra
 		const panel = panelH > 160 ? panelH : 160
 		bodyPanelStyle.value = 'height:' + panel + 'px'
 		const inputH = bodyTab.value == 2 ? (CMT_INPUT_H + cmtInputPad) : 0
@@ -316,6 +416,10 @@
 		titleFontStyle.value = fontStyle(18)
 	}
 	syncDetailLayout()
+
+	function goBack() {
+		uni.navigateBack()
+	}
 	const videoId = ref('')
 	const preferEp = ref(0)
 	const loading = ref(true)
@@ -818,6 +922,141 @@
 		}
 	}
 
+	function applyFullscreenChrome(enter: boolean) {
+		// #ifdef APP
+		try {
+			const pages = getCurrentPages()
+			if (pages.length > 0) {
+				const page = pages[pages.length - 1]
+				if (enter) {
+					page.setPageStyle({
+						pageOrientation: 'landscape',
+						hideStatusBar: true,
+						hideBottomNavigationIndicator: true
+					} as UTSJSONObject)
+				} else {
+					page.setPageStyle({
+						pageOrientation: 'portrait',
+						hideStatusBar: false,
+						hideBottomNavigationIndicator: false
+					} as UTSJSONObject)
+				}
+			}
+		} catch (e) {
+			console.log('[detail] setPageStyle ' + e)
+		}
+		try {
+			uni.hideTabBar({ animation: false })
+		} catch (_) { }
+		try {
+			uninstallLiquidTabBar()
+		} catch (_) { }
+		// #endif
+	}
+
+	/** 全屏进出只重排布局，不销毁 video，避免重新缓冲 */
+	function relayoutAfterOrient() {
+		refreshLayout()
+		syncDetailLayout()
+		if (playUrl.value.length == 0) {
+			return
+		}
+		// 旋转后偶发暂停：若进全屏前在播，轻轻拉起，不 seek、不 remount
+		if (videoPlaying.value) {
+			setTimeout(() => {
+				try {
+					const ctx = uni.createVideoContext('detailPlayer')
+					ctx.play()
+				} catch (_) { }
+			}, 80)
+		}
+	}
+
+	function enterCustomFullscreen() {
+		clearSpeedHoldTimer()
+		endSpeedBoost()
+		speedGestureActive = false
+		speedLongPressFired = false
+		customFullscreen.value = true
+		// 旋转完成前先用 100% 占位，避免把竖屏像素锁进横屏
+		playerBlockStyle.value = 'width:100%;height:100%;'
+		playerWrapStyle.value = 'width:100%;height:100%;'
+		playerStyle.value = 'width:100%;height:100%;'
+		applyFullscreenChrome(true)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 260)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 520)
+	}
+
+	function exitCustomFullscreen() {
+		if (!customFullscreen.value) {
+			return
+		}
+		clearSpeedHoldTimer()
+		endSpeedBoost()
+		speedGestureActive = false
+		speedLongPressFired = false
+		customFullscreen.value = false
+		playerStyle.value = 'width:100%;height:100%;'
+		applyFullscreenChrome(false)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 220)
+		setTimeout(() => {
+			relayoutAfterOrient()
+		}, 480)
+	}
+
+	function toggleCustomFullscreen() {
+		if (customFullscreen.value) {
+			exitCustomFullscreen()
+		} else {
+			enterCustomFullscreen()
+		}
+	}
+
+	function togglePlayPause() {
+		if (playUrl.value.length == 0) {
+			return
+		}
+		try {
+			const ctx = uni.createVideoContext('detailPlayer')
+			if (videoPlaying.value) {
+				ctx.pause()
+				videoPlaying.value = false
+			} else {
+				ctx.play()
+				videoPlaying.value = true
+			}
+		} catch (e) {
+			console.log('[detail] toggle play ' + e)
+		}
+	}
+
+	/** 若仍误进原生全屏，立刻退出并切到应用内全屏 */
+	function onNativeFullscreenChange(e: any) {
+		let entering = false
+		try {
+			const raw = JSON.stringify(e)
+			entering = raw.indexOf('"fullScreen":true') >= 0 || raw.indexOf('"fullscreen":true') >= 0
+		} catch (_) {
+			return
+		}
+		if (!entering) {
+			return
+		}
+		try {
+			const ctx = uni.createVideoContext('detailPlayer')
+			ctx.exitFullScreen()
+		} catch (_) { }
+		if (!customFullscreen.value) {
+			enterCustomFullscreen()
+		}
+	}
+
 	/** play() 常把倍率打回 1，需延后补设 */
 	function applyBoostRate() {
 		setPlaybackRate(SPEED_FAST)
@@ -873,8 +1112,8 @@
 		}
 		speedGestureActive = true
 		speedLongPressFired = false
+		speedTouchAt = Date.now()
 		clearSpeedHoldTimer()
-		// 部分机型 video 不冒泡 longpress：用计时兜底，且不盖遮罩挡控件
 		speedHoldTimer = setTimeout(() => {
 			speedHoldTimer = 0
 			beginSpeedBoost()
@@ -891,8 +1130,15 @@
 
 	function onSpeedTouchEnd() {
 		clearSpeedHoldTimer()
-		if (speedBoost.value || speedLongPressFired) {
+		const boosted = speedBoost.value || speedLongPressFired
+		if (boosted) {
 			endSpeedBoost()
+		} else if (speedGestureActive) {
+			// 短触：切换暂停/播放（全屏无原生暂停键时必需）
+			const held = Date.now() - speedTouchAt
+			if (held < SPEED_HOLD_MS) {
+				togglePlayPause()
+			}
 		}
 		speedGestureActive = false
 		speedLongPressFired = false
@@ -1000,14 +1246,42 @@
 
 	function openRate() {
 		if (!requireLogin()) { return }
+		if (rateClosing) { return }
 		pendingScore.value = myScore.value > 0 ? myScore.value : 5
+		clearTimer(rateAnimTimer)
+		rateClosing = false
+		rateAnimOn.value = false
 		showRatePanel.value = true
+		syncDetailLayout()
+		rateAnimTimer = afterFrame(() => {
+			rateAnimOn.value = true
+			rateAnimTimer = 0
+		})
+	}
+
+	function finishCloseRate() {
+		clearTimer(rateAnimTimer)
+		rateAnimTimer = 0
+		showRatePanel.value = false
+		rateAnimOn.value = false
+		rateClosing = false
 		syncDetailLayout()
 	}
 
+	function closeRatePanel() {
+		if (!showRatePanel.value || rateClosing) {
+			return
+		}
+		rateClosing = true
+		rateAnimOn.value = false
+		clearTimer(rateAnimTimer)
+		rateAnimTimer = afterMs(DUR_PANEL, () => {
+			finishCloseRate()
+		})
+	}
+
 	function cancelRate() {
-		showRatePanel.value = false
-		syncDetailLayout()
+		closeRatePanel()
 	}
 
 	function pickScore(s: number) {
@@ -1024,8 +1298,7 @@
 		try {
 			const my = await rateVideo(videoId.value, score)
 			myScore.value = my > 0 ? my : score
-			showRatePanel.value = false
-			syncDetailLayout()
+			closeRatePanel()
 			uni.showToast({ title: '已评 ' + myScore.value + ' 星', icon: 'none' })
 		} catch (e) {
 			uni.showToast({ title: '' + e, icon: 'none' })
@@ -1043,8 +1316,11 @@
 			return
 		}
 		bodyTab.value = tab
-		showRatePanel.value = false
-		syncDetailLayout()
+		if (showRatePanel.value) {
+			finishCloseRate()
+		} else {
+			syncDetailLayout()
+		}
 		if (tab == 2) {
 			loadComments(true)
 		}
@@ -1222,6 +1498,7 @@
 	})
 
 	onHide(() => {
+		exitCustomFullscreen()
 		endSpeedBoost()
 		persistProgress(true)
 		resumeOnShow = playUrl.value.length > 0
@@ -1235,12 +1512,21 @@
 	})
 
 	onUnload(() => {
+		exitCustomFullscreen()
 		endSpeedBoost()
 		persistProgress(true)
 		resumeOnShow = false
 		pageVisible.value = false
 		destroyPlayer()
 		expiresAt.value = 0
+	})
+
+	onBackPress((): boolean => {
+		if (customFullscreen.value) {
+			exitCustomFullscreen()
+			return true
+		}
+		return false
 	})
 </script>
 
@@ -1254,6 +1540,39 @@
 		flex: 1;
 		flex-direction: column;
 		width: 100%;
+	}
+	.detail-nav {
+		width: 100%;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding-left: 8px;
+		padding-right: 12px;
+		background-color: #12141a;
+		flex-shrink: 0;
+	}
+	.detail-nav-back {
+		width: 44px;
+		height: 44px;
+		align-items: center;
+		justify-content: center;
+	}
+	.detail-nav-back-text {
+		color: #F2F3F5;
+		font-size: 28px;
+		font-weight: bold;
+		line-height: 44px;
+	}
+	.detail-nav-title {
+		flex: 1;
+		text-align: center;
+		color: #F2F3F5;
+		font-size: 16px;
+		font-weight: bold;
+	}
+	.detail-nav-side {
+		width: 44px;
+		height: 44px;
 	}
 	.header-strip {
 		width: 100%;
@@ -1316,13 +1635,84 @@
 		flex-shrink: 0;
 		background-color: #000000;
 	}
+	.player-block-fs {
+		position: fixed;
+		left: 0;
+		top: 0;
+		z-index: 2000;
+		flex-direction: column;
+		background-color: #000000;
+		overflow: hidden;
+	}
 	.player-wrap {
 		width: 100%;
 		background-color: #000000;
 		position: relative;
 		overflow: hidden;
 	}
-	.player { width: 100%; height: 220px; background-color: #000000; }
+	.player-wrap-fs {
+		position: absolute;
+		left: 0;
+		top: 0;
+		overflow: hidden;
+	}
+	.player {
+		width: 100%;
+		height: 100%;
+		background-color: #000000;
+	}
+	.speed-gesture-layer {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 0;
+		bottom: 48px;
+		z-index: 8;
+	}
+	.speed-gesture-layer-fs {
+		bottom: 56px;
+	}
+	.fs-btn {
+		position: absolute;
+		right: 10px;
+		top: 10px;
+		z-index: 14;
+		padding-left: 10px;
+		padding-right: 10px;
+		padding-top: 5px;
+		padding-bottom: 5px;
+		border-radius: 12px;
+		background-color: rgba(0, 0, 0, 0.55);
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.18);
+	}
+	.fs-hud {
+		position: absolute;
+		right: 16px;
+		top: 16px;
+		z-index: 16;
+		flex-direction: row;
+		align-items: center;
+	}
+	.fs-hud-btn {
+		margin-left: 8px;
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		border-radius: 12px;
+		background-color: rgba(0, 0, 0, 0.6);
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.2);
+	}
+	.fs-btn-press { opacity: 0.75; }
+	.fs-btn-text {
+		color: #F2F3F5;
+		font-size: 12px;
+		font-weight: bold;
+	}
 	.player-placeholder {
 		width: 100%; background-color: #000000;
 		align-items: center; justify-content: center; overflow: hidden;
@@ -1359,6 +1749,15 @@
 		padding-top: 8px;
 		padding-bottom: 10px;
 		background-color: #000000;
+	}
+	.prog-wrap-fs {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 18;
+		padding-bottom: 18px;
+		background-color: rgba(0, 0, 0, 0.35);
 	}
 	.prog-wrap-on {
 		padding-top: 4px;
@@ -1460,7 +1859,7 @@
 		bottom: 0;
 		align-items: center;
 		justify-content: center;
-		z-index: 8;
+		z-index: 15;
 	}
 	.center-play-icon {
 		width: 64px;
@@ -1513,6 +1912,15 @@
 		border-width: 1px;
 		border-style: solid;
 		border-color: #2A2E38;
+		opacity: 0;
+		transform: translateY(-6px);
+		transition-property: all;
+		transition-duration: 220ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.rate-panel-on {
+		opacity: 1;
+		transform: translateY(0px);
 	}
 	.rate-hint { color: #8A8E96; font-size: 12px; margin-bottom: 12px; }
 	.rate-stars { flex-direction: row; justify-content: space-between; padding: 0 12px; }

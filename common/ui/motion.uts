@@ -1,0 +1,38 @@
+/**
+ * 动效时长与曲线（Emil 预算 + drawer ease）。
+ * App 端用 CSS transition / UniElement.animate；duration 必须为整数毫秒。
+ */
+
+export const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)'
+export const EASE_DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)'
+
+/** 半屏进场 */
+export const DUR_SHEET_IN = 360
+/** 半屏出场 */
+export const DUR_SHEET_OUT = 300
+/** 拖拽取消回弹 */
+export const DUR_SHEET_SNAP = 450
+/** 评分面板 */
+export const DUR_PANEL = 220
+/** 图文预览 */
+export const DUR_PREVIEW = 280
+/** 首屏提示 */
+export const DUR_HINT_IN = 280
+export const DUR_HINT_OUT = 200
+/** 封面解密出图 */
+export const DUR_COVER = 150
+
+/** 等一帧再开场，避免首帧已是终态 */
+export function afterFrame(fn: () => void): number {
+	return setTimeout(fn, 16)
+}
+
+export function afterMs(ms: number, fn: () => void): number {
+	return setTimeout(fn, ms)
+}
+
+export function clearTimer(id: number): void {
+	if (id != 0) {
+		clearTimeout(id)
+	}
+}

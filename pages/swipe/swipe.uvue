@@ -152,7 +152,7 @@
 					</view>
 
 					<!-- 首屏上滑提示 -->
-					<view v-if="idx == 0 && showSwipeHint" class="swipe-hint" :style="hintStyle">
+					<view v-if="idx == 0 && showSwipeHint" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
 						<text class="swipe-hint-text">{{seriesMode ? '上滑切换下一集 · 长按 2 倍速' : '上滑切换 · 长按 2 倍速'}}</text>
 					</view>
 				</view>
@@ -160,7 +160,7 @@
 		</swiper>
 
 		<!-- 评论半屏：顶栏下滑/右滑关闭，面板右滑关闭 -->
-		<view v-if="commentOpen" class="cmt-mask" :style="cmtMaskStyle" @click="closeComments">
+		<view v-if="commentOpen" class="cmt-mask" :style="cmtMaskLiveStyle" @click="closeComments">
 			<view
 				class="cmt-sheet"
 				:style="cmtSheetLiveStyle"
@@ -246,6 +246,12 @@
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { installLiquidTabBar, syncLiquidTabIndex, uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import {
+		EASE_DRAWER, EASE_OUT,
+		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
+		DUR_HINT_IN,
+		afterFrame, afterMs, clearTimer
+	} from '../../common/ui/motion.uts'
 
 	type SwipeItem = {
 		id: string
@@ -280,7 +286,15 @@
 	let safeBot = Math.max(16, getSafeBottom())
 	const cmtSheetStyle = ref('height:' + cmtSheetH.value + 'px;margin-bottom:0px')
 	const cmtSheetLiveStyle = ref(cmtSheetStyle.value)
-	const cmtMaskStyle = ref('background-color:rgba(0,0,0,0.55)')
+	const cmtMaskLiveStyle = ref('opacity:0;background-color:rgba(0,0,0,0.55)')
+	/** 跟手时 transition=0；开合/回弹用整数毫秒 */
+	let cmtTransMs = 0
+	let cmtMaskAlpha = 0.0
+	let commentClosing = false
+	let commentAnimTimer: number = 0
+	let hintAnimTimer: number = 0
+	const commentAnimOn = ref(false)
+	const hintAnimOn = ref(false)
 	let cmtInputPad = Math.max(12, safeBot)
 	const cmtInputPadStyle = ref('padding-bottom:' + cmtInputPad + 'px')
 	// 固定滚动区高度，避免 App 上 flex 滚动裁切导致「看起来加载不全」
@@ -306,7 +320,7 @@
 		cmtSheetH.value = Math.floor(winH.value * 0.62)
 		safeBot = Math.max(16, getSafeBottom())
 		cmtSheetStyle.value = 'height:' + cmtSheetH.value + 'px;margin-bottom:0px'
-		cmtSheetLiveStyle.value = cmtSheetStyle.value
+		refreshCmtStyles()
 		cmtInputPad = Math.max(12, safeBot)
 		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
 		cmtScrollH = Math.max(180, cmtSheetH.value - 52 - 48 - 56 - cmtInputPad - 18)
@@ -345,8 +359,48 @@
 	const bootError = ref('')
 	const loadingMore = ref(false)
 	const paused = ref(false)
-	const showSwipeHint = ref(true)
+	const showSwipeHint = ref(false)
 	const speedBoost = ref(false)
+
+	function refreshCmtStyles() {
+		const ease = cmtTransMs > 0 ? EASE_DRAWER : 'linear'
+		let sheet = cmtSheetStyle.value
+		sheet += ';transition-property:transform;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + ease + ';'
+		// 全程用 translate(x,y)，避免与跟手位移插值时函数族切换跳变
+		if (cmtDragMode == 1 || cmtDragMode == 2) {
+			sheet += 'transform:translate(' + cmtDragX + 'px,' + cmtDragY + 'px);'
+		} else if (!commentAnimOn.value) {
+			sheet += 'transform:translate(0px,' + cmtSheetH.value + 'px);'
+		} else {
+			sheet += 'transform:translate(0px,0px);'
+		}
+		cmtSheetLiveStyle.value = sheet
+		const maskEase = cmtTransMs > 0 ? EASE_OUT : 'linear'
+		cmtMaskLiveStyle.value = 'opacity:' + cmtMaskAlpha.toFixed(2) + ';background-color:rgba(0,0,0,0.55);transition-property:opacity;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + maskEase + ';'
+	}
+
+	function revealSwipeHint() {
+		clearTimer(hintAnimTimer)
+		hintAnimTimer = 0
+		showSwipeHint.value = true
+		hintAnimOn.value = false
+		hintAnimTimer = afterFrame(() => {
+			hintAnimOn.value = true
+			hintAnimTimer = 0
+		})
+	}
+
+	function dismissSwipeHint() {
+		if (!showSwipeHint.value) {
+			return
+		}
+		clearTimer(hintAnimTimer)
+		hintAnimOn.value = false
+		hintAnimTimer = afterMs(DUR_HINT_IN, () => {
+			showSwipeHint.value = false
+			hintAnimTimer = 0
+		})
+	}
 	/** 当前 Tab 是否可见；切走时卸掉 video，彻底停声 */
 	const pageVisible = ref(true)
 	/** 切走前是否在播，回来后自动续播（连看模式用；推荐流每次进 Tab 重新随机） */
@@ -938,7 +992,7 @@
 			}
 			current.value = start
 			paused.value = false
-			showSwipeHint.value = true
+			revealSwipeHint()
 			resetProgress()
 			pageVisible.value = true
 			prefetchAround(start)
@@ -974,7 +1028,7 @@
 		}
 		feedSnapshot = [] as SwipeItem[]
 		paused.value = false
-		showSwipeHint.value = false
+		dismissSwipeHint()
 		resetProgress()
 		pageVisible.value = true
 		const idx = current.value
@@ -1064,7 +1118,7 @@
 		longPressFired = true
 		speedBoost.value = true
 		paused.value = false
-		showSwipeHint.value = false
+		dismissSwipeHint()
 		haptic('medium')
 		try {
 			const ctx = uni.createVideoContext('swipeVideo' + idx)
@@ -1334,7 +1388,7 @@
 		speedBoost.value = false
 		resetProgress()
 		if (idx > 0) {
-			showSwipeHint.value = false
+			dismissSwipeHint()
 		}
 		prefetchAround(idx)
 		releaseFarVideos(idx)
@@ -1477,23 +1531,26 @@
 		cmtDragX = 0
 		cmtDragY = 0
 		cmtAllowDown = false
-		cmtSheetLiveStyle.value = cmtSheetStyle
-		cmtMaskStyle.value = 'background-color:rgba(0,0,0,0.55)'
+		if (commentAnimOn.value && !commentClosing) {
+			cmtMaskAlpha = 1
+		}
+		refreshCmtStyles()
 	}
 
 	function applyCmtDrag() {
-		cmtSheetLiveStyle.value = cmtSheetStyle + ';transform:translate(' + cmtDragX + 'px,' + cmtDragY + 'px);'
+		cmtTransMs = 0
 		const dist = cmtDragX > cmtDragY ? cmtDragX : cmtDragY
 		const limit = cmtDragX > cmtDragY ? (CMT_CLOSE_X * 1.4) : (CMT_CLOSE_Y * 1.2)
-		let alpha = 0.55
+		let alpha = 1.0
 		if (limit > 0) {
 			const t = dist / limit
-			alpha = 0.55 * (1 - (t > 1 ? 1 : t))
-			if (alpha < 0.12) {
-				alpha = 0.12
+			alpha = 1.0 * (1 - (t > 1 ? 1 : t))
+			if (alpha < 0.22) {
+				alpha = 0.22
 			}
 		}
-		cmtMaskStyle.value = 'background-color:rgba(0,0,0,' + alpha.toFixed(2) + ')'
+		cmtMaskAlpha = alpha
+		refreshCmtStyles()
 	}
 
 	function beginCmtDrag(e: UniTouchEvent, allowDown: boolean) {
@@ -1541,16 +1598,44 @@
 
 	function endCmtDrag() {
 		if (cmtDragMode == 1 && cmtDragX >= CMT_CLOSE_X) {
-			resetCmtDrag()
-			closeComments()
+			// 继续向右甩出后卸掉
+			cmtTransMs = DUR_SHEET_OUT
+			cmtDragX = winW.value
+			cmtMaskAlpha = 0
+			refreshCmtStyles()
+			clearTimer(commentAnimTimer)
+			commentClosing = true
+			commentAnimOn.value = false
+			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+				finishCloseComments()
+			})
 			return
 		}
 		if (cmtDragMode == 2 && cmtDragY >= CMT_CLOSE_Y) {
-			resetCmtDrag()
-			closeComments()
+			cmtTransMs = DUR_SHEET_OUT
+			cmtDragY = cmtSheetH.value
+			cmtMaskAlpha = 0
+			refreshCmtStyles()
+			clearTimer(commentAnimTimer)
+			commentClosing = true
+			commentAnimOn.value = false
+			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+				finishCloseComments()
+			})
 			return
 		}
-		resetCmtDrag()
+		// 未达阈值：先钉在当前位移，下一帧再回弹（否则同 tick 会被合成掉）
+		cmtTransMs = 0
+		refreshCmtStyles()
+		afterFrame(() => {
+			cmtTransMs = DUR_SHEET_SNAP
+			cmtDragMode = 0
+			cmtDragX = 0
+			cmtDragY = 0
+			cmtAllowDown = false
+			cmtMaskAlpha = 1
+			refreshCmtStyles()
+		})
 	}
 
 	function onCmtHeadStart(e: UniTouchEvent) {
@@ -1593,6 +1678,9 @@
 		if (it.id.length == 0) {
 			return
 		}
+		if (commentClosing) {
+			return
+		}
 		if (speedBoost.value) {
 			setRate(idx, SPEED_NORMAL)
 			speedBoost.value = false
@@ -1601,28 +1689,75 @@
 		longPressFired = false
 		commentVideoId = it.id
 		commentDraft.value = ''
-		resetCmtDrag()
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = 0
+		commentClosing = false
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = false
+		cmtTransMs = 0
+		cmtMaskAlpha = 0
+		commentAnimOn.value = false
 		commentOpen.value = true
+		refreshCmtStyles()
 		// 原生液态 Tab 盖在 WebView 之上，只能先卸掉才沉浸
 		try {
 			uninstallLiquidTabBar()
 		} catch (_) { }
 		haptic('light')
 		loadComments(it.id, true)
+		commentAnimTimer = afterFrame(() => {
+			cmtTransMs = DUR_SHEET_IN
+			cmtMaskAlpha = 1
+			commentAnimOn.value = true
+			refreshCmtStyles()
+			commentAnimTimer = 0
+		})
 	}
 
-	function closeComments() {
+	function finishCloseComments() {
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = 0
 		const wasOpen = commentOpen.value
 		commentOpen.value = false
+		commentAnimOn.value = false
+		commentClosing = false
 		commentDraft.value = ''
 		commentVideoId = ''
 		commentLoadingMore.value = false
-		resetCmtDrag()
+		cmtTransMs = 0
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = false
+		cmtMaskAlpha = 0
+		refreshCmtStyles()
 		if (wasOpen) {
 			try {
 				syncLiquidTabIndex('/pages/swipe/swipe')
 			} catch (_) { }
 		}
+	}
+
+	function closeComments() {
+		if (!commentOpen.value || commentClosing) {
+			return
+		}
+		commentClosing = true
+		cmtTransMs = 0
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		refreshCmtStyles()
+		cmtTransMs = DUR_SHEET_OUT
+		cmtMaskAlpha = 0
+		commentAnimOn.value = false
+		refreshCmtStyles()
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+			finishCloseComments()
+		})
 	}
 
 	async function sendComment() {
@@ -1715,7 +1850,7 @@
 		}
 		seenIds = [] as string[]
 		paused.value = false
-		showSwipeHint.value = true
+		revealSwipeHint()
 		resetProgress()
 		try {
 			await ensureEndpointReady()
@@ -2358,6 +2493,16 @@
 		left: 0;
 		right: 0;
 		align-items: center;
+		opacity: 0;
+		transform: translateY(8px);
+		transition-property: all;
+		transition-duration: 280ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.swipe-hint-on {
+		opacity: 1;
+		transform: translateY(0px);
 	}
 
 	.swipe-hint-text {

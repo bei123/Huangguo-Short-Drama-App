@@ -3,9 +3,10 @@
 		<image
 			v-if="localSrc.length > 0"
 			class="hg-cover-img"
-			:class="fit ? 'hg-cover-img-fit' : ''"
+			:class="imgClass"
 			:src="localSrc"
 			:mode="imgMode"
+			@load="onImgLoad"
 			@error="onImgError"
 		></image>
 		<view v-else class="hg-cover-placeholder" :style="placeholderStyle">
@@ -16,6 +17,7 @@
 
 <script setup lang="uts">
 	import { loadDecryptedCover, peekCachedCover } from '../../common/crypto/image.uts'
+	import { afterFrame, clearTimer } from '../../common/ui/motion.uts'
 
 	const props = defineProps({
 		src: { type: String, default: '' },
@@ -28,8 +30,12 @@
 	})
 
 	const localSrc = ref('')
+	const imgShown = ref(false)
 	let requestToken = 0
 	let retryCount = 0
+	let fadeTimer: number = 0
+	/** 缓存命中瞬时出图，解密完成走 ≤150ms 淡入 */
+	let skipFade = false
 
 	const imgMode = computed((): string => {
 		return props.fit ? 'widthFix' : 'aspectFill'
@@ -56,16 +62,47 @@
 		return '黄果'
 	})
 
+	const imgClass = computed((): string => {
+		let c = ''
+		if (props.fit) {
+			c = 'hg-cover-img-fit'
+		}
+		if (imgShown.value) {
+			if (c.length > 0) {
+				c += ' '
+			}
+			c += 'hg-cover-img-on'
+		}
+		return c
+	})
+
+	function revealImage() {
+		clearTimer(fadeTimer)
+		fadeTimer = 0
+		imgShown.value = false
+		fadeTimer = afterFrame(() => {
+			imgShown.value = true
+			fadeTimer = 0
+		})
+	}
+
 	async function loadCover(raw: string, isRetry: boolean) {
 		const token = ++requestToken
 		if (!isRetry) {
 			retryCount = 0
 			const hit = peekCachedCover(raw)
 			if (hit.length > 0) {
-				localSrc.value = hit
+				// 命中则直接出图；相同路径不重复赋值，减少 image 重载
+				skipFade = true
+				imgShown.value = true
+				if (localSrc.value != hit) {
+					localSrc.value = hit
+				}
 				return
 			}
 			// 无缓存才清；重试时保留旧图，避免闪占位
+			skipFade = false
+			imgShown.value = false
 			localSrc.value = ''
 		}
 		if (raw.length == 0) {
@@ -76,7 +113,13 @@
 			if (token != requestToken) {
 				return
 			}
-			localSrc.value = path
+			if (localSrc.value != path) {
+				skipFade = false
+				imgShown.value = false
+				localSrc.value = path
+			} else if (!imgShown.value) {
+				revealImage()
+			}
 		} catch (e) {
 			console.log('[hg-cover] fail: ' + e)
 			if (token != requestToken) {
@@ -93,8 +136,17 @@
 		}
 	}
 
+	function onImgLoad() {
+		if (skipFade) {
+			imgShown.value = true
+			return
+		}
+		revealImage()
+	}
+
 	function onImgError() {
 		console.log('[hg-cover] image decode error')
+		imgShown.value = false
 		localSrc.value = ''
 	}
 
@@ -116,6 +168,14 @@
 	.hg-cover-img {
 		width: 100%;
 		height: 100%;
+		opacity: 0;
+		transition-property: opacity;
+		transition-duration: 150ms;
+		transition-timing-function: ease-out;
+	}
+
+	.hg-cover-img-on {
+		opacity: 1;
 	}
 
 	.hg-cover-img-fit {

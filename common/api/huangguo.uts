@@ -3,12 +3,12 @@ import {
 	parseHome,
 	parseCardPage,
 	parseCategories,
-	parseRanks,
 	parseDetail,
 	parsePlayback,
 	parseHotWords,
 	parseSearchPage
 } from './parse.uts'
+import { fetchSiteRanks } from './content.uts'
 import {
 	HomeData,
 	VideoCard,
@@ -57,12 +57,8 @@ export async function fetchCategoryVideos(route: string, page: number, size: num
 }
 
 export async function fetchRanks(type: string): Promise<RankItem[]> {
-	const res = await publicGet('/api/ranks/' + encodeURIComponent(type))
-	const data = res.getJSON('data')
-	if (data == null) {
-		return []
-	}
-	return parseRanks(data!)
+	// 官网 /ranks/{type}/ 为 SSR 运营序，与 /api/ranks/{type} 不一致；优先对齐页面
+	return await fetchSiteRanks(type)
 }
 
 export async function fetchHotWords(): Promise<string[]> {
