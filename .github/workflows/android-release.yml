@@ -169,7 +169,7 @@ jobs:
             $log = Join-Path $env:RUNNER_TEMP ("pack-" + $target.Abi + ".log")
             & $cli pack --config $cfgPath 2>&1 | Tee-Object -FilePath $log | Out-Host
             $logText = [IO.File]::ReadAllText($log)
-            $match = [regex]::Matches($logText, "https://service\.dcloud\.net\.cn/build/download/[A-Za-z0-9-]+")
+            $match = [regex]::Matches($logText, "https://(?:service\.dcloud\.net\.cn|app\.liuyingyong\.cn)/build/download/[A-Za-z0-9-]+")
             if ($match.Count -eq 0) {
               throw "没有拿到 $($target.File) 的下载地址。云打包日志里没有 download 链接。"
             }
