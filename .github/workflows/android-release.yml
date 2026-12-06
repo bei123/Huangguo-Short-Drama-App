@@ -1,0 +1,221 @@
+name: Android release
+
+# 用 HBuilderX CLI 云打包正式 APK（不是自定义基座）。
+# 打两次：HGV8a.apk（arm64-v8a）和 HGV7a.apk（armeabi-v7a），证书与现在的正式包相同。
+#
+# 需要这些 GitHub Secrets：
+#   DCLOUD_USERNAME          DCloud 账号
+#   DCLOUD_PASSWORD          DCloud 密码
+#   ANDROID_KEYSTORE_BASE64  huangguo.keystore 的 Base64
+#   ANDROID_KEY_PASSWORD     证书密码（别名 huangguo）
+#   ANDROID_STORE_PASSWORD   证书库密码
+#
+# 手动运行只上传构建产物。勾选 publish，或推送 v* 标签，才会发到 Releases。
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 更新要点，每行一条，写入更新公告
+        required: false
+        type: string
+      publish:
+        description: 发布到 GitHub Release。版本号与已有 Release 相同时会覆盖安装包
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-cloud-pack
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      DCLOUD_USERNAME: ${{ secrets.DCLOUD_USERNAME }}
+      DCLOUD_PASSWORD: ${{ secrets.DCLOUD_PASSWORD }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      HX_URL: https://download1.dcloud.net.cn/download/HBuilderX.5.38.2026113003.zip
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache HBuilderX
+        id: hx
+        uses: actions/cache@v4
+        with:
+          path: C:\hbuilderx\HBuilderX
+          key: hbuilderx-5.38.2026113003
+
+      - name: Install HBuilderX
+        if: steps.hx.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Join-Path $env:RUNNER_TEMP "hbx.zip"
+          curl.exe -L --retry 3 --retry-delay 5 -o $zip $env:HX_URL
+          if (Test-Path "C:\hbuilderx") { Remove-Item "C:\hbuilderx" -Recurse -Force }
+          New-Item -ItemType Directory -Path "C:\hbuilderx" | Out-Null
+          tar.exe -xf $zip -C "C:\hbuilderx"
+          if (-not (Test-Path "C:\hbuilderx\HBuilderX\cli.exe")) {
+            throw "HBuilderX cli.exe 不在解压目录里"
+          }
+
+      - name: Cloud pack both ABIs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $missing = @()
+          foreach ($name in @("DCLOUD_USERNAME","DCLOUD_PASSWORD","ANDROID_KEYSTORE_BASE64","ANDROID_KEY_PASSWORD","ANDROID_STORE_PASSWORD")) {
+            $val = [Environment]::GetEnvironmentVariable($name)
+            if ([string]::IsNullOrWhiteSpace($val)) { $missing += $name }
+          }
+          if ($missing.Count -gt 0) {
+            throw "缺少 GitHub Secrets: $($missing -join ', ')。仓库 Settings → Secrets → Actions 里补上后再运行。"
+          }
+
+          $cli = "C:\hbuilderx\HBuilderX\cli.exe"
+          $keystore = Join-Path $env:RUNNER_TEMP "huangguo.keystore"
+          [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
+
+          $manifestPath = Join-Path $pwd "manifest.json"
+          $manifestText = [IO.File]::ReadAllText($manifestPath)
+          if ($manifestText -notmatch '"versionName"\s*:\s*"([^"]+)"') { throw "manifest.json 没有 versionName" }
+          $versionName = $Matches[1]
+          if ($manifestText -notmatch '"versionCode"\s*:\s*"([^"]+)"') { throw "manifest.json 没有 versionCode" }
+          $versionCode = $Matches[1]
+          Set-Content -Path (Join-Path $pwd "dist-version.txt") -Encoding utf8NoBOM -Value "$versionName`n$versionCode"
+
+          Write-Host "启动 HBuilderX CLI"
+          & $cli open
+          $ready = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            & $cli ver
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $ready) { throw "HBuilderX CLI 没有就绪" }
+
+          Write-Host "登录 DCloud"
+          & $cli user login --username $env:DCLOUD_USERNAME --password $env:DCLOUD_PASSWORD
+          if ($LASTEXITCODE -ne 0) { throw "DCloud 登录失败" }
+
+          $project = (Get-Location).Path
+          & $cli project open --path $project
+          if ($LASTEXITCODE -ne 0) { throw "导入项目失败" }
+
+          New-Item -ItemType Directory -Path (Join-Path $pwd "dist") -Force | Out-Null
+          $targets = @(
+            @{ Abi = "arm64-v8a"; File = "HGV8a.apk" },
+            @{ Abi = "armeabi-v7a"; File = "HGV7a.apk" }
+          )
+          foreach ($target in $targets) {
+            Write-Host "云打包 $($target.File) $($target.Abi)"
+            git checkout -- manifest.json
+            $text = [IO.File]::ReadAllText($manifestPath)
+            $patched = [regex]::Replace($text, '"abiFilters"\s*:\s*\[[^\]]*\]', ('"abiFilters": ["{0}"]' -f $target.Abi), 1)
+            if ($patched -eq $text) { throw "manifest.json 里没有 abiFilters" }
+            $utf8 = New-Object System.Text.UTF8Encoding $false
+            [IO.File]::WriteAllText($manifestPath, $patched, $utf8)
+
+            $cfgPath = Join-Path $env:RUNNER_TEMP ("pack-" + $target.Abi + ".json")
+            $cfg = @{
+              project = $project
+              platform = "android"
+              iscustom = $false
+              sourceMap = $false
+              splashads = $false
+              unimpads = $false
+              ignoreWarnings = $true
+              android = @{
+                packagename = "com.huanguo"
+                androidpacktype = "0"
+                certalias = "huangguo"
+                certfile = $keystore
+                certpassword = $env:ANDROID_KEY_PASSWORD
+                storePassword = $env:ANDROID_STORE_PASSWORD
+                channels = ""
+              }
+            }
+            $cfg | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding utf8NoBOM
+
+            $log = Join-Path $env:RUNNER_TEMP ("pack-" + $target.Abi + ".log")
+            & $cli pack --config $cfgPath 2>&1 | Tee-Object -FilePath $log | Out-Host
+            $logText = [IO.File]::ReadAllText($log)
+            $match = [regex]::Matches($logText, "https://service\.dcloud\.net\.cn/build/download/[A-Za-z0-9-]+")
+            if ($match.Count -eq 0) {
+              throw "没有拿到 $($target.File) 的下载地址。云打包日志里没有 download 链接。"
+            }
+            $url = $match[$match.Count - 1].Value
+            $out = Join-Path $pwd ("dist\" + $target.File)
+            curl.exe -L --retry 3 --retry-delay 5 -o $out $url
+            $len = (Get-Item $out).Length
+            if ($len -lt 5000000) { throw "$($target.File) 只有 $len 字节，不像安装包" }
+            Write-Host "$($target.File) $len bytes"
+          }
+
+          git checkout -- manifest.json
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: |
+            dist/HGV8a.apk
+            dist/HGV7a.apk
+            dist-version.txt
+          if-no-files-found: error
+
+  release:
+    needs: pack
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: dist
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          set -euo pipefail
+          version_name="$(sed -n '1p' dist/dist-version.txt | tr -d '\r')"
+          version_code="$(sed -n '2p' dist/dist-version.txt | tr -d '\r')"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="v${version_name}"
+          fi
+          {
+            echo "### 本版要点"
+            if [ -n "${NOTES}" ]; then
+              printf '%s\n' "${NOTES}" | sed '/^$/d; s/^[[:space:]]*-[[:space:]]*//; s/^/- /'
+            else
+              echo "- 自动打包"
+            fi
+            echo
+            echo "### 说明"
+            echo "- 版本号：${version_name}（${version_code}）"
+            echo "- 近些年的手机安装 HGV8a.apk；较老的 32 位机型安装 HGV7a.apk"
+          } > release-notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" --title "$tag" --target "${GITHUB_SHA}" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" dist/HGV8a.apk dist/HGV7a.apk --clobber
