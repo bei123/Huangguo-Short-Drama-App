@@ -50,14 +50,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Cache HBuilderX
+      - name: Restore HBuilderX
         id: hx
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\hbuilderx\HBuilderX
           key: hbuilderx-5.38.2026113003
 
       - name: Install HBuilderX
+        id: install-hx
         if: steps.hx.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
@@ -79,6 +80,13 @@ jobs:
           if (-not (Test-Path "C:\hbuilderx\HBuilderX\cli.exe")) {
             throw "HBuilderX cli.exe 不在解压目录里"
           }
+
+      - name: Save HBuilderX
+        if: steps.hx.outputs.cache-hit != 'true' && steps.install-hx.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\hbuilderx\HBuilderX
+          key: hbuilderx-5.38.2026113003
 
       - name: Cloud pack both ABIs
         shell: pwsh
