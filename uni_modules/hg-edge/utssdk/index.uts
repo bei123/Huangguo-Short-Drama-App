@@ -6,6 +6,7 @@ import {
 	EdgeRequest,
 	DecryptImage,
 	FetchDecryptImage,
+	DecryptCoverFileAsync,
 	RandomHex32,
 	ClearEdgeSessions,
 	BodyPointSize
@@ -15,6 +16,7 @@ export type {
 	EdgeRequest,
 	DecryptImage,
 	FetchDecryptImage,
+	DecryptCoverFileAsync,
 	RandomHex32,
 	ClearEdgeSessions,
 	BodyPointSize
@@ -36,6 +38,14 @@ export const edgeRequest: EdgeRequest = async function (
 
 export const decryptImage: DecryptImage = function (_cipherB64: string): string {
 	throw notSupported('decryptImage')
+}
+
+export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
+	_srcPath: string,
+	_destDir: string,
+	_fileKey: string
+): Promise<string> {
+	return Promise.reject(notSupported('decryptCoverFileAsync'))
 }
 
 export const fetchDecryptImage: FetchDecryptImage = function (_url: string): string {

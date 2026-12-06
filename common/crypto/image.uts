@@ -1,8 +1,33 @@
+// #ifdef APP-ANDROID
+import { decryptImage, decryptCoverFileAsync } from '@/uni_modules/hg-edge'
+// #endif
+// #ifndef APP-ANDROID
 import { decryptImage } from '@/uni_modules/hg-edge'
+// #endif
+import { publicGet } from '../http/client.uts'
 import { HG_REFERER, resolveCoverUrl } from '../http/config.uts'
 
 const memCache = new Map<string, string>()
+/** 本地路径 → 缓存键，解码失败时能删掉对应条目 */
+const pathToId = new Map<string, string>()
 const inflight = new Map<string, Promise<string> | null>()
+
+const COVER_BASE_KEY = 'hg_cover_base'
+const COVER_HOST_KEY = 'hg_cover_hosts'
+
+/**
+ * 上次从 /api/site/config 的 webp 读到的图床。
+ * base 优先，hosts 依次备用。配置没回来之前用这次探测到的名单。
+ */
+let coverBase = 'https://new2.adjykj.com'
+let coverHosts: string[] = [
+	'pic.adjykj.com',
+	'new.adjykj.com',
+	'image.adjykj.com',
+	'pic.aluxvl.cn',
+	'huangguoai.com'
+]
+let coverHostTask: Promise<void> | null = null
 
 /** 限制同时「下载+解密」张数；磁盘命中不占此槽 */
 const COVER_MAX_PARALLEL = 3
@@ -61,7 +86,7 @@ export function peekCachedCover(rawUrl: string): string {
 	// 磁盘命中也同步回填内存，避免占位闪一下再出图
 	const disk = tryDiskCache(id)
 	if (disk.length > 0) {
-		memCache.set(id, disk)
+		rememberCover(id, disk)
 		return disk
 	}
 	return ''
@@ -84,7 +109,7 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 	// 磁盘命中：不占解密并发槽
 	const disk = tryDiskCache(id)
 	if (disk.length > 0) {
-		memCache.set(id, disk)
+		rememberCover(id, disk)
 		return Promise.resolve(disk)
 	}
 	const pending = inflight.get(id)
@@ -96,13 +121,13 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 		const again = tryDiskCache(id)
 		if (again.length > 0) {
 			releaseCoverSlot()
-			memCache.set(id, again)
+			rememberCover(id, again)
 			inflight.set(id, null)
 			return Promise.resolve(again)
 		}
 		return downloadThenDecrypt(url, id).then((path: string): string => {
 			releaseCoverSlot()
-			memCache.set(id, path)
+			rememberCover(id, path)
 			inflight.set(id, null)
 			return path
 		}).catch((e: any): string => {
@@ -115,18 +140,129 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 	return job
 }
 
-function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
+function rememberCover(id: string, path: string) {
+	memCache.set(id, path)
+	if (path.length > 0) {
+		pathToId.set(path, id)
+	}
+}
+
+/** 图片组件解码失败时丢掉坏缓存，避免下次还读同一份文件 */
+export function invalidateCoverFile(path: string): void {
+	if (path.length == 0) {
+		return
+	}
+	const id = pathToId.get(path)
+	if (id != null) {
+		memCache.delete(id!)
+		pathToId.delete(path)
+	}
+	const fs = uni.getFileSystemManager()
+	const dot = path.lastIndexOf('.')
+	const slash = path.lastIndexOf('/')
+	if (dot > slash) {
+		const base = path.substring(0, dot)
+		const exts = ['.jpg', '.webp', '.png', '.gif'] as string[]
+		for (let i = 0; i < exts.length; i++) {
+			try {
+				fs.unlinkSync(base + exts[i])
+			} catch (_) { }
+		}
+	} else {
+		try {
+			fs.unlinkSync(path)
+		} catch (_) { }
+	}
+}
+
+async function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
+	await refreshCoverHosts()
+	const urls = coverCandidates(url)
+	let last = new Error('cover all hosts failed')
+	for (let i = 0; i < urls.length; i++) {
+		const one = urls[i]
+		if (one == null || one.length == 0) {
+			continue
+		}
+		try {
+			return await downloadOne(one, cacheId)
+		} catch (e) {
+			last = e as Error
+		}
+	}
+	throw last
+}
+
+// #ifdef APP-ANDROID
+async function downloadOne(url: string, cacheId: string): Promise<string> {
+	try {
+		return await downloadViaTempFile(url, cacheId)
+	} catch (e) {
+		const msg = '' + e
+		// 临时文件路径原生读不到时，退回 arraybuffer（小图仍可用）
+		if (msg.indexOf('temp missing') >= 0) {
+			return await downloadViaRequest(url, cacheId)
+		}
+		throw e as Error
+	}
+}
+
+function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		uni.downloadFile({
+			url: url,
+			header: coverHeaders(),
+			timeout: 8000,
+			success: (res) => {
+				const statusCode = res.statusCode ?? 0
+				const temp = res.tempFilePath ?? ''
+				const httpOk = statusCode >= 200 && statusCode < 300
+				const unknownButHasFile = statusCode == 0 && temp.length > 0
+				if ((!httpOk && !unknownButHasFile) || temp.length == 0) {
+					reject(new Error('cover http ' + statusCode))
+					return
+				}
+				// 下载临时路径有时不是原生 File 能读的绝对路径，先拷进沙盒再解密
+				let stage = ''
+				try {
+					stage = stageDownload(temp, cacheId)
+				} catch (copyErr) {
+					unlinkQuiet(temp)
+					reject(new Error('cover temp missing'))
+					return
+				}
+				decryptCoverFileAsync(stage, coverDir(), urlKey(cacheId)).then((path: string) => {
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					resolve(path)
+				}).catch((e: any) => {
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					reject(e as Error)
+				})
+			},
+			fail: (err) => {
+				reject(new Error(err.errMsg ?? 'cover download fail'))
+			}
+		})
+	})
+}
+// #endif
+
+// #ifndef APP-ANDROID
+function downloadOne(url: string, cacheId: string): Promise<string> {
+	return downloadViaRequest(url, cacheId)
+}
+// #endif
+
+function downloadViaRequest(url: string, cacheId: string): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		uni.request({
 			url: url,
 			method: 'GET',
 			responseType: 'arraybuffer',
-			header: {
-				'Referer': HG_REFERER,
-				'User-Agent': 'HuangguoAndroid/1.0',
-				'Accept': '*/*'
-			} as UTSJSONObject,
-			timeout: 20000,
+			header: coverHeaders(),
+			timeout: 8000,
 			success: (res) => {
 				const statusCode = res.statusCode ?? 0
 				if (statusCode < 200 || statusCode >= 300) {
@@ -165,6 +301,205 @@ function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
 			}
 		})
 	})
+}
+
+function coverHeaders(): UTSJSONObject {
+	return {
+		'Referer': HG_REFERER,
+		'User-Agent': 'HuangguoAndroid/1.0',
+		'Accept': '*/*'
+	} as UTSJSONObject
+}
+
+function unlinkQuiet(path: string) {
+	if (path.length == 0 || path.indexOf('hg_covers') >= 0) {
+		return
+	}
+	unlinkAny(path)
+}
+
+function unlinkAny(path: string) {
+	if (path.length == 0) {
+		return
+	}
+	try {
+		uni.getFileSystemManager().unlinkSync(path)
+	} catch (_) { }
+}
+
+function stageDownload(temp: string, cacheId: string): string {
+	const fs = uni.getFileSystemManager()
+	const dir = coverDir()
+	try {
+		fs.accessSync(dir)
+	} catch (_) {
+		fs.mkdirSync(dir, true)
+	}
+	const stage = dir + '/stage_' + urlKey(cacheId) + '.bin'
+	fs.copyFileSync(temp, stage)
+	return stage
+}
+
+function hostOf(url: string): string {
+	const scheme = url.indexOf('://')
+	if (scheme < 0) {
+		return ''
+	}
+	const start = scheme + 3
+	let end = url.indexOf('/', start)
+	if (end < 0) {
+		end = url.length
+	}
+	return url.substring(start, end).toLowerCase()
+}
+
+function swapHost(url: string, host: string): string {
+	const scheme = url.indexOf('://')
+	if (scheme < 0) {
+		return url
+	}
+	const start = scheme + 3
+	const slash = url.indexOf('/', start)
+	if (slash < 0) {
+		return url.substring(0, start) + host
+	}
+	return url.substring(0, start) + host + url.substring(slash)
+}
+
+function coverCandidates(url: string): string[] {
+	const out: string[] = [] as string[]
+	const baseHost = hostOf(coverBase)
+	if (baseHost.length > 0) {
+		out.push(swapHost(url, baseHost))
+	}
+	for (let i = 0; i < coverHosts.length; i++) {
+		if (out.length >= 4) {
+			break
+		}
+		const host = coverHosts[i]
+		if (host == null || host.length == 0) {
+			continue
+		}
+		const next = swapHost(url, host)
+		if (!listHas(out, next)) {
+			out.push(next)
+		}
+	}
+	if (out.length < 4 && !listHas(out, url)) {
+		out.push(url)
+	}
+	return out
+}
+
+/** 读 /api/site/config → data.webp，每个进程只拉一次 */
+export function refreshCoverHosts(): Promise<void> {
+	if (coverHostTask != null) {
+		return coverHostTask!
+	}
+	const task = pullCoverHosts()
+	coverHostTask = task
+	return task
+}
+
+async function pullCoverHosts(): Promise<void> {
+	try {
+		const res = await publicGet('/api/site/config')
+		const data = res.getJSON('data')
+		if (data == null) {
+			return
+		}
+		const webp = data.getJSON('webp')
+		if (webp == null) {
+			return
+		}
+		const base = (webp.getString('base') ?? '').trim()
+		if (base.indexOf('http://') == 0 || base.indexOf('https://') == 0) {
+			coverBase = base
+			uni.setStorageSync(COVER_BASE_KEY, coverBase)
+		}
+		const arr = webp.getArray('hosts')
+		if (arr == null) {
+			return
+		}
+		const list = arr as Array<any>
+		const hosts: string[] = [] as string[]
+		for (let i = 0; i < list.length; i++) {
+			const item = list[i]
+			const host = normalizeHost(item != null ? ('' + item) : '')
+			if (host.length > 0 && !hostListed(hosts, host)) {
+				hosts.push(host)
+			}
+		}
+		if (hosts.length > 0) {
+			coverHosts = hosts
+			uni.setStorageSync(COVER_HOST_KEY, hosts.join(','))
+		}
+	} catch (e) {
+		console.log('[cover] webp hosts ' + e)
+	}
+}
+
+function normalizeHost(raw: string): string {
+	let s = raw.trim().toLowerCase()
+	if (s.indexOf('https://') == 0) {
+		s = s.substring('https://'.length)
+	} else if (s.indexOf('http://') == 0) {
+		s = s.substring('http://'.length)
+	}
+	const slash = s.indexOf('/')
+	if (slash >= 0) {
+		s = s.substring(0, slash)
+	}
+	if (s.indexOf('.') < 0) {
+		return ''
+	}
+	return s
+}
+
+function hostListed(list: string[], host: string): boolean {
+	for (let i = 0; i < list.length; i++) {
+		if (list[i] == host) {
+			return true
+		}
+	}
+	return false
+}
+
+function applyStoredCoverHosts() {
+	const base = uni.getStorageSync(COVER_BASE_KEY) as string | null
+	if (base != null && (base as string).indexOf('http') == 0) {
+		coverBase = (base as string).trim()
+	}
+	const raw = uni.getStorageSync(COVER_HOST_KEY) as string | null
+	if (raw == null || (raw as string).length == 0) {
+		return
+	}
+	const parts = (raw as string).split(',')
+	const hosts: string[] = [] as string[]
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i]
+		if (part == null) {
+			continue
+		}
+		const host = normalizeHost(part)
+		if (host.length > 0 && !hostListed(hosts, host)) {
+			hosts.push(host)
+		}
+	}
+	if (hosts.length > 0) {
+		coverHosts = hosts
+	}
+}
+
+applyStoredCoverHosts()
+
+function listHas(list: string[], url: string): boolean {
+	for (let i = 0; i < list.length; i++) {
+		if (list[i] == url) {
+			return true
+		}
+	}
+	return false
 }
 
 function coverDir(): string {

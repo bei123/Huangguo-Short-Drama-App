@@ -22,6 +22,12 @@ export type DecryptImage = (cipherB64: string) => string
 export type FetchDecryptImage = (url: string) => string
 
 /**
+ * 把已下载的封面密文文件解密、压到可显示尺寸，写入 destDir。
+ * 在 IO 线程执行，避免大图 base64 过桥和主线程解码。
+ */
+export type DecryptCoverFileAsync = (srcPath: string, destDir: string, fileKey: string) => Promise<string>
+
+/**
  * 生成 16 字节随机数并转 hex（visitor_id）
  */
 export type RandomHex32 = () => string

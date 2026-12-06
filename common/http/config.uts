@@ -62,14 +62,18 @@ export function setHgBaseUrl(url: string): boolean {
 }
 
 export function resolveCoverUrl(raw: string): string {
-	if (raw.length == 0) {
+	let s = raw.trim()
+	while (s.indexOf('&amp;') >= 0) {
+		s = s.replace('&amp;', '&')
+	}
+	if (s.length == 0) {
 		return ''
 	}
-	if (raw.indexOf('http://') == 0 || raw.indexOf('https://') == 0) {
-		return raw
+	if (s.indexOf('http://') == 0 || s.indexOf('https://') == 0) {
+		return s
 	}
-	if (raw.indexOf('/') == 0) {
-		return HG_PIC_CDN + raw
+	if (s.indexOf('/') == 0) {
+		return HG_PIC_CDN + s
 	}
-	return HG_PIC_CDN + '/' + raw
+	return HG_PIC_CDN + '/' + s
 }

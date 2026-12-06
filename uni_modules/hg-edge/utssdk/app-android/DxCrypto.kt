@@ -1,6 +1,9 @@
 package uts.sdk.modules.hgEdge
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -128,6 +131,56 @@ object DxCrypto {
     }
 
     /**
+     * 读本地密文文件 → 解密 → 必要时缩小成 JPEG → 写入封面缓存。
+     * 由 UTS 在 IO 线程调用。失败抛 IllegalStateException，消息含 "temp missing" 时上层改走内存下载。
+     */
+    fun decryptCoverFile(srcPath: String, destDir: String, fileKey: String): String {
+        if (fileKey.isEmpty()) {
+            throw IllegalStateException("cover key empty")
+        }
+        var path = srcPath
+        if (path.startsWith("file://")) {
+            path = path.substring(7)
+        }
+        val src = java.io.File(path)
+        if (!src.exists() || !src.isFile) {
+            throw IllegalStateException("cover temp missing")
+        }
+        val raw = src.readBytes()
+        if (raw.size < 16) {
+            throw IllegalStateException("cover empty body")
+        }
+        val plain = normalizeForAndroidImage(decryptImageBytesSmart(raw))
+        val dir = java.io.File(destDir)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IllegalStateException("cover mkdir fail")
+        }
+        val ext = imageExt(plain)
+        val out = java.io.File(dir, "hg_$fileKey$ext")
+        val tmp = java.io.File(dir, "hg_$fileKey$ext.tmp")
+        tmp.writeBytes(plain)
+        if (out.exists() && !out.delete()) {
+            tmp.delete()
+            throw IllegalStateException("cover replace fail")
+        }
+        if (!tmp.renameTo(out)) {
+            out.writeBytes(plain)
+            tmp.delete()
+        }
+        val exts = arrayOf(".jpg", ".png", ".webp", ".gif")
+        for (e in exts) {
+            if (e == ext) {
+                continue
+            }
+            val old = java.io.File(dir, "hg_$fileKey$e")
+            if (old.exists()) {
+                old.delete()
+            }
+        }
+        return out.absolutePath
+    }
+
+    /**
      * 下载加密封面并解密到缓存文件，返回本地绝对路径
      */
     fun fetchDecryptImageToFile(url: String, cacheDir: String): String {
@@ -180,7 +233,7 @@ object DxCrypto {
      */
     private fun decryptImageBytesSmart(raw: ByteArray): ByteArray {
         if (isImageMagic(raw)) {
-            return raw
+            return stripTrailingAfterEnd(raw)
         }
         if (raw.size < 16) {
             throw IllegalStateException("image too short")
@@ -190,7 +243,7 @@ object DxCrypto {
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(IMAGE_KEY, "AES"), IvParameterSpec(IMAGE_IV))
             val plain = cipher.doFinal(raw)
             if (isImageMagic(plain)) {
-                return plain
+                return stripTrailingAfterEnd(plain)
             }
         } catch (_: Exception) {
             // 部分 CDN 密文填充不标准，改走 NoPadding
@@ -203,13 +256,88 @@ object DxCrypto {
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(IMAGE_KEY, "AES"), IvParameterSpec(IMAGE_IV))
         val plain = cipher.doFinal(if (aligned == raw.size) raw else raw.copyOfRange(0, aligned))
         if (isImageMagic(plain)) {
-            return plain
+            return stripTrailingAfterEnd(plain)
         }
         val trimmed = stripTrailingPadding(plain)
         if (isImageMagic(trimmed)) {
-            return trimmed
+            return stripTrailingAfterEnd(trimmed)
         }
         throw IllegalStateException("decrypt not image")
+    }
+
+    /**
+     * NoPadding 解密会在 JPEG/PNG/WebP 结尾留下填充字节，Android 图片组件会因此解失败。
+     * 截到真实结束标记后再交给解码器。
+     */
+    private fun stripTrailingAfterEnd(b: ByteArray): ByteArray {
+        if (b.size >= 4 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()) {
+            var i = b.size - 2
+            while (i >= 2) {
+                if (b[i] == 0xFF.toByte() && b[i + 1] == 0xD9.toByte()) {
+                    val end = i + 2
+                    return if (end < b.size) b.copyOfRange(0, end) else b
+                }
+                i--
+            }
+            return b
+        }
+        if (b.size >= 8 && b[0] == 0x89.toByte() && b[1] == 0x50.toByte()) {
+            var i = b.size - 8
+            while (i >= 4) {
+                if (b[i] == 0x49.toByte() && b[i + 1] == 0x45.toByte() && b[i + 2] == 0x4E.toByte() && b[i + 3] == 0x44.toByte()) {
+                    val end = i + 8
+                    return if (end < b.size) b.copyOfRange(0, end) else b
+                }
+                i--
+            }
+            return b
+        }
+        if (b.size >= 12 && b[0] == 0x52.toByte() && b[1] == 0x49.toByte() && b[2] == 0x46.toByte() && b[3] == 0x46.toByte()) {
+            val size = (b[4].toInt() and 0xff) or
+                ((b[5].toInt() and 0xff) shl 8) or
+                ((b[6].toInt() and 0xff) shl 16) or
+                ((b[7].toInt() and 0xff) shl 24)
+            val total = size + 8
+            if (total in 12 until b.size) {
+                return b.copyOfRange(0, total)
+            }
+        }
+        return b
+    }
+
+    /** 超大图或 WebP 压成边长 ≤1440 的 JPEG，避免 Android Image 解码失败或花屏 */
+    private fun normalizeForAndroidImage(plain: ByteArray): ByteArray {
+        return try {
+            val bounds = BitmapFactory.Options()
+            bounds.inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(plain, 0, plain.size, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) {
+                return plain
+            }
+            val maxEdge = 1440
+            var sample = 1
+            while (sample < 32 && (w / sample > maxEdge || h / sample > maxEdge)) {
+                sample *= 2
+            }
+            val webp = plain.size >= 12 &&
+                plain[0] == 0x52.toByte() && plain[1] == 0x49.toByte() &&
+                plain[8] == 0x57.toByte() && plain[9] == 0x45.toByte()
+            if (sample == 1 && !webp) {
+                return plain
+            }
+            val opts = BitmapFactory.Options()
+            opts.inSampleSize = sample
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+            val bmp = BitmapFactory.decodeByteArray(plain, 0, plain.size, opts) ?: return plain
+            val baos = ByteArrayOutputStream()
+            val ok = bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+            bmp.recycle()
+            if (!ok) plain else baos.toByteArray()
+        } catch (_: Throwable) {
+            plain
+        }
     }
 
     private fun isImageMagic(b: ByteArray): Boolean {

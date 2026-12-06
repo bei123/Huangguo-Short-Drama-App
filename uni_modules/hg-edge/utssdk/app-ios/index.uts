@@ -1,4 +1,4 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, RandomHex32, ClearEdgeSessions, BodyPointSize } from '../interface.uts';
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize } from '../interface.uts';
 import { DxCrypto } from 'DxCrypto';
 import { FontMetrics } from 'FontMetrics';
 const API_BASE_KEY = 'hg_api_base';
@@ -339,6 +339,9 @@ export const edgeRequest: EdgeRequest = async function (scope: string, method: s
 };
 export const decryptImage: DecryptImage = function (cipherB64: string): string {
     return DxCrypto.decryptImageAesCbc(cipherB64);
+};
+export const decryptCoverFileAsync: DecryptCoverFileAsync = function (_srcPath: string, _destDir: string, _fileKey: string): Promise<string> {
+    return Promise.reject(new Error('decryptCoverFileAsync android only'));
 };
 export const fetchDecryptImage: FetchDecryptImage = function (url: string): string {
     const cacheDir = uni.env.USER_DATA_PATH + '/hg_covers';

@@ -1,4 +1,4 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, RandomHex32, ClearEdgeSessions, BodyPointSize } from '../interface.uts'
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize } from '../interface.uts'
 import { DxCrypto } from 'uts.sdk.modules.hgEdge'
 import { UTSAndroid } from 'io.dcloud.uts'
 
@@ -390,6 +390,34 @@ export const edgeRequest: EdgeRequest = async function (
 /** 智能解密：明文透传 + PKCS7 / NoPadding 回退（见 DxCrypto.decryptImageBytesSmart） */
 export const decryptImage: DecryptImage = function (cipherB64: string): string {
 	return DxCrypto.decryptImageAesCbc(cipherB64)
+}
+
+/** 大图在 IO 线程解密并落盘，只把本地路径交回 UTS */
+export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
+	srcPath: string,
+	destDir: string,
+	fileKey: string
+): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		UTSAndroid.getDispatcher('io').async((_io) => {
+			let path = ''
+			let err = ''
+			try {
+				path = DxCrypto.decryptCoverFile(srcPath, destDir, fileKey)
+			} catch (e) {
+				err = '' + e
+			}
+			const out = path
+			const fail = err
+			UTSAndroid.getDispatcher('main').async((_main) => {
+				if (out.length > 0) {
+					resolve(out)
+				} else {
+					reject(new Error(fail.length > 0 ? fail : 'decrypt cover fail'))
+				}
+			}, null)
+		}, null)
+	})
 }
 
 export const fetchDecryptImage: FetchDecryptImage = function (url: string): string {

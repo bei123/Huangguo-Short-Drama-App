@@ -1,0 +1,346 @@
+// #ifdef APP-ANDROID
+import Build from 'android.os.Build'
+import Process from 'android.os.Process'
+// #endif
+
+const RELEASE_API = 'https://api.github.com/repos/bei123/Huangguo-Short-Drama-App/releases/latest'
+
+let busy = false
+
+/** manual 为 true 时，已是最新或检查失败会提示 */
+export function checkAppUpdate(manual: boolean) {
+	// #ifdef APP-ANDROID
+	if (busy) {
+		return
+	}
+	busy = true
+	uni.request({
+		url: RELEASE_API,
+		method: 'GET',
+		header: {
+			'Accept': 'application/vnd.github+json',
+			'User-Agent': 'HuangguoAndroid'
+		} as UTSJSONObject,
+		timeout: 12000,
+		success: (res) => {
+			const code = res.statusCode ?? 0
+			if (code < 200 || code >= 300) {
+				finishCheck(manual, '检查更新失败')
+				return
+			}
+			const obj = asObj(res.data)
+			if (obj == null) {
+				finishCheck(manual, '检查更新失败')
+				return
+			}
+			handleRelease(obj, manual)
+		},
+		fail: (_) => {
+			finishCheck(manual, '连不上 GitHub，请挂代理后再试')
+		}
+	})
+	// #endif
+	// #ifndef APP-ANDROID
+	if (manual) {
+		uni.showToast({ title: '仅安卓正式包支持应用内更新', icon: 'none' })
+	}
+	// #endif
+}
+
+// #ifdef APP-ANDROID
+function finishCheck(manual: boolean, toast: string) {
+	busy = false
+	if (manual && toast.length > 0) {
+		uni.showToast({ title: toast, icon: 'none' })
+	}
+}
+
+function handleRelease(obj: UTSJSONObject, manual: boolean) {
+	const tag = obj.getString('tag_name') ?? ''
+	const body = obj.getString('body') ?? ''
+	const remoteCode = codeFromBody(body)
+	const info = uni.getAppBaseInfo()
+	const localName = info.appVersion ?? ''
+	const localCodeRaw = parseInt(info.appVersionCode ?? '0')
+	const localCode = isNaN(localCodeRaw) ? 0 : localCodeRaw
+	let newer = false
+	if (remoteCode > 0 && localCode > 0) {
+		newer = remoteCode > localCode
+	} else {
+		newer = cmpVer(localName, tag) > 0
+	}
+	if (!newer) {
+		finishCheck(manual, '已是最新版本')
+		return
+	}
+	const url = assetUrl(obj, apkAssetName())
+	if (url.length == 0) {
+		finishCheck(manual, '没有对应安装包')
+		return
+	}
+	const label = tag.length > 0 ? tag : '新版本'
+	uni.showModal({
+		title: '更新公告 ' + label,
+		content: announceBody(body),
+		confirmText: '立即更新',
+		cancelText: '稍后',
+		success: (res) => {
+			busy = false
+			if (res.confirm) {
+				downloadAndInstall(url)
+			}
+		},
+		fail: (_) => {
+			busy = false
+		}
+	})
+}
+
+function downloadAndInstall(url: string) {
+	uni.showLoading({ title: '检查连接', mask: true })
+	probeDownload(url).then((ok: boolean) => {
+		uni.hideLoading()
+		if (!ok) {
+			uni.showModal({
+				title: '无法连接',
+				content: '连不上 GitHub，请挂代理后再下载。',
+				showCancel: false,
+				confirmText: '知道了'
+			})
+			return
+		}
+		startDownload(url)
+	})
+}
+
+function probeDownload(url: string): Promise<boolean> {
+	return new Promise<boolean>((resolve) => {
+		uni.request({
+			url: url,
+			method: 'HEAD',
+			timeout: 8000,
+			header: {
+				'User-Agent': 'HuangguoAndroid',
+				'Accept': '*/*'
+			} as UTSJSONObject,
+			success: (res) => {
+				const code = res.statusCode ?? 0
+				resolve(code > 0)
+			},
+			fail: (_) => {
+				resolve(false)
+			}
+		})
+	})
+}
+
+function startDownload(url: string) {
+	uni.showLoading({ title: '正在下载', mask: true })
+	uni.downloadFile({
+		url: url,
+		timeout: 180000,
+		success: (res) => {
+			uni.hideLoading()
+			const code = res.statusCode ?? 0
+			const path = res.tempFilePath ?? ''
+			if ((code != 0 && (code < 200 || code >= 300)) || path.length == 0) {
+				uni.showToast({ title: '下载失败', icon: 'none' })
+				return
+			}
+			uni.installApk({
+				filePath: path,
+				fail: (err) => {
+					console.log('[update] install ' + (err.errMsg ?? ''))
+					uni.showToast({ title: '无法打开安装', icon: 'none' })
+				}
+			})
+		},
+		fail: (err) => {
+			uni.hideLoading()
+			console.log('[update] download ' + (err.errMsg ?? ''))
+			uni.showToast({ title: '下载失败，请挂代理后再试', icon: 'none' })
+		}
+	})
+}
+
+function apkAssetName(): string {
+	if (Build.VERSION.SDK_INT >= 23 && Process.is64Bit()) {
+		return 'HGV8a.apk'
+	}
+	return 'HGV7a.apk'
+}
+
+function assetUrl(obj: UTSJSONObject, name: string): string {
+	const arr = obj.getArray('assets')
+	if (arr == null) {
+		return ''
+	}
+	const list = arr as Array<any>
+	let fallback = ''
+	for (let i = 0; i < list.length; i++) {
+		const item = asObj(list[i])
+		if (item == null) {
+			continue
+		}
+		const file = item.getString('name') ?? ''
+		const link = item.getString('browser_download_url') ?? ''
+		if (link.length == 0 || file.indexOf('.apk') < 0) {
+			continue
+		}
+		if (file == name) {
+			return link
+		}
+		if (fallback.length == 0) {
+			fallback = link
+		}
+	}
+	return fallback
+}
+
+function announceBody(body: string): string {
+	const lines = body.split('\n')
+	let start = 0
+	let found = false
+	for (let i = 0; i < lines.length; i++) {
+		const head = headingText(trimCr(lines[i] ?? ''))
+		if (head == '本版要点' || head == '更新内容' || head == '更新说明') {
+			start = i + 1
+			found = true
+			break
+		}
+	}
+	let out = ''
+	for (let i = start; i < lines.length; i++) {
+		const raw = trimCr(lines[i] ?? '').trim()
+		if (raw.length == 0 || raw.indexOf('|') == 0) {
+			continue
+		}
+		const head = headingText(raw)
+		if (head.length > 0) {
+			if (head == '选哪个装？' || head == '选哪个装') {
+				break
+			}
+			continue
+		}
+		let line = raw
+		if (line.indexOf('- ') == 0 || line.indexOf('* ') == 0) {
+			line = line.substring(2).trim()
+		} else if (!found) {
+			continue
+		}
+		line = stripToken(stripToken(line, '**'), '`')
+		if (line.indexOf('版本号：') == 0 || line.indexOf('版本号:') == 0 || line.length == 0) {
+			continue
+		}
+		if (out.length > 0) {
+			out = out + '\n'
+		}
+		out = out + '· ' + line
+		if (out.length > 520) {
+			out = out.substring(0, 520) + '…'
+			break
+		}
+	}
+	if (out.length == 0) {
+		return '有新版本可安装。\n\n点「立即更新」下载并安装。'
+	}
+	return out + '\n\n点「立即更新」下载并安装。'
+}
+
+function headingText(line: string): string {
+	let s = line.trim()
+	if (s.length == 0 || s.charAt(0) != '#') {
+		return ''
+	}
+	while (s.length > 0 && s.charAt(0) == '#') {
+		s = s.substring(1)
+	}
+	return s.trim()
+}
+
+function trimCr(line: string): string {
+	if (line.length > 0 && line.charAt(line.length - 1) == '\r') {
+		return line.substring(0, line.length - 1)
+	}
+	return line
+}
+
+function stripToken(src: string, token: string): string {
+	let s = src
+	let i = s.indexOf(token)
+	while (i >= 0) {
+		s = s.substring(0, i) + s.substring(i + token.length)
+		i = s.indexOf(token)
+	}
+	return s
+}
+
+function codeFromBody(body: string): number {
+	const key = '版本号：'
+	const i = body.indexOf(key)
+	if (i < 0) {
+		return 0
+	}
+	const rest = body.substring(i)
+	const l = rest.indexOf('（')
+	const r = rest.indexOf('）')
+	if (l < 0 || r <= l) {
+		return 0
+	}
+	const n = parseInt(rest.substring(l + 1, r))
+	if (isNaN(n)) {
+		return 0
+	}
+	return n
+}
+
+function cmpVer(local: string, remoteTag: string): number {
+	let remote = remoteTag.trim()
+	if (remote.indexOf('v') == 0 || remote.indexOf('V') == 0) {
+		remote = remote.substring(1)
+	}
+	const as = local.split('.')
+	const bs = remote.split('.')
+	const n = as.length > bs.length ? as.length : bs.length
+	for (let i = 0; i < n; i++) {
+		let av = 0
+		let bv = 0
+		if (i < as.length && as[i] != null) {
+			const p = parseInt(as[i] as string)
+			av = isNaN(p) ? 0 : p
+		}
+		if (i < bs.length && bs[i] != null) {
+			const p = parseInt(bs[i] as string)
+			bv = isNaN(p) ? 0 : p
+		}
+		if (bv > av) {
+			return 1
+		}
+		if (bv < av) {
+			return -1
+		}
+	}
+	return 0
+}
+
+function asObj(v: any | null): UTSJSONObject | null {
+	if (v == null) {
+		return null
+	}
+	if (v instanceof UTSJSONObject) {
+		return v as UTSJSONObject
+	}
+	if (typeof v == 'string') {
+		try {
+			return JSON.parse(v as string) as UTSJSONObject
+		} catch (_) {
+			return null
+		}
+	}
+	try {
+		return JSON.parse(JSON.stringify(v)) as UTSJSONObject
+	} catch (_) {
+		return null
+	}
+}
+// #endif

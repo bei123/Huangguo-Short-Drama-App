@@ -16,7 +16,7 @@
 </template>
 
 <script setup lang="uts">
-	import { loadDecryptedCover, peekCachedCover } from '../../common/crypto/image.uts'
+	import { loadDecryptedCover, peekCachedCover, invalidateCoverFile } from '../../common/crypto/image.uts'
 	import { afterFrame, clearTimer } from '../../common/ui/motion.uts'
 
 	const props = defineProps({
@@ -33,6 +33,7 @@
 	const imgShown = ref(false)
 	let requestToken = 0
 	let retryCount = 0
+	let decodeRetry = 0
 	let fadeTimer: number = 0
 	/** 缓存命中瞬时出图，解密完成走 ≤150ms 淡入 */
 	let skipFade = false
@@ -90,6 +91,7 @@
 		const token = ++requestToken
 		if (!isRetry) {
 			retryCount = 0
+			decodeRetry = 0
 			const hit = peekCachedCover(raw)
 			if (hit.length > 0) {
 				// 命中则直接出图；相同路径不重复赋值，减少 image 重载
@@ -114,8 +116,15 @@
 				return
 			}
 			if (localSrc.value != path) {
+				// 安卓 image 的 @load 不稳定，先藏起来会一直停在透明
+				// #ifdef APP-ANDROID
+				skipFade = true
+				imgShown.value = true
+				// #endif
+				// #ifndef APP-ANDROID
 				skipFade = false
 				imgShown.value = false
+				// #endif
 				localSrc.value = path
 			} else if (!imgShown.value) {
 				revealImage()
@@ -145,9 +154,24 @@
 	}
 
 	function onImgError() {
+		const bad = localSrc.value
+		if (bad.length == 0) {
+			return
+		}
 		console.log('[hg-cover] image decode error')
+		const token = requestToken
+		const raw = props.src
+		invalidateCoverFile(bad)
 		imgShown.value = false
 		localSrc.value = ''
+		if (decodeRetry < 1 && raw.length > 0) {
+			decodeRetry++
+			setTimeout(() => {
+				if (token == requestToken) {
+					loadCover(raw, true)
+				}
+			}, 250)
+		}
 	}
 
 	watch((): string => props.src, (v: string) => {
@@ -168,15 +192,19 @@
 	.hg-cover-img {
 		width: 100%;
 		height: 100%;
+		/* #ifndef APP-ANDROID */
 		opacity: 0;
 		transition-property: opacity;
 		transition-duration: 150ms;
 		transition-timing-function: ease-out;
+		/* #endif */
 	}
 
+	/* #ifndef APP-ANDROID */
 	.hg-cover-img-on {
 		opacity: 1;
 	}
+	/* #endif */
 
 	.hg-cover-img-fit {
 		height: auto;

@@ -77,6 +77,10 @@
 						</view>
 						<text class="menu-arrow">›</text>
 					</view>
+					<view class="menu-item" hover-class="menu-hover" @click="checkUpdate">
+						<text class="menu-text">检查更新</text>
+						<text class="menu-arrow">›</text>
+					</view>
 					<view class="menu-item menu-item-last" hover-class="menu-hover" @click="goMore">
 						<text class="menu-text">关于与站点</text>
 						<text class="menu-arrow">›</text>
@@ -151,6 +155,7 @@
 		switchToEndpoint
 	} from '../../common/http/endpoint-probe.uts'
 	import { EASE_DRAWER, EASE_OUT, DUR_SHEET_IN, DUR_SHEET_OUT, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
+	import { checkAppUpdate } from '../../common/app/update.uts'
 
 	refreshLayout()
 	const pagePadStyle = ref(pagePadBottomStyle(16, 16))
@@ -453,6 +458,10 @@
 
 	function goMore() {
 		uni.navigateTo({ url: '/pages/more/more' })
+	}
+
+	function checkUpdate() {
+		checkAppUpdate(true)
 	}
 
 	async function doLogout() {

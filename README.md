@@ -32,7 +32,7 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 
 工程是 **uni-app x**。用支持 uni-app x 的 IDE（如 HBuilderX）打开本目录，连 Android 真机或模拟器运行；正式包走云打包 / 本地打包。
 
-当前版本见 `manifest.json`（`1.0.13` / `113`）。
+当前版本见 `manifest.json`（`1.0.14` / `114`）。
 
 协议与加解密说明：[huangguo-api-and-crypto.md](./huangguo-api-and-crypto.md)  
 自建线路中转：[relay/README.md](./relay/README.md)
