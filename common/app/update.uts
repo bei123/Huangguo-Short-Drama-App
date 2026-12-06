@@ -1,8 +1,3 @@
-// #ifdef APP-ANDROID
-import Build from 'android.os.Build'
-import Process from 'android.os.Process'
-// #endif
-
 const RELEASE_API = 'https://api.github.com/repos/bei123/Huangguo-Short-Drama-App/releases/latest'
 
 let busy = false
@@ -164,7 +159,8 @@ function startDownload(url: string) {
 }
 
 function apkAssetName(): string {
-	if (Build.VERSION.SDK_INT >= 23 && Process.is64Bit()) {
+	const abi = uni.getDeviceInfo().deviceAbi ?? ''
+	if (abi.indexOf('64') >= 0) {
 		return 'HGV8a.apk'
 	}
 	return 'HGV7a.apk'
