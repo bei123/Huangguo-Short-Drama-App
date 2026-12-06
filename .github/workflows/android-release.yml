@@ -66,9 +66,16 @@ jobs:
           curl.exe -L --retry 3 --retry-delay 5 -o $zip $env:HX_URL
           if (Test-Path "C:\hbuilderx") { Remove-Item "C:\hbuilderx" -Recurse -Force }
           New-Item -ItemType Directory -Path "C:\hbuilderx" | Out-Null
-          # 压缩包里有中文文件名，Windows tar 会跳过它们并返回 1。那些是说明和模板，不影响 cli。
-          $PSNativeCommandUseErrorActionPreference = $false
-          & tar.exe -xf $zip -C "C:\hbuilderx"
+          # Windows tar 遇到中文文件名会直接失败。用 Python 解压，文件名按 UTF-8 还原。
+          $unzip = Join-Path $env:RUNNER_TEMP "unzip_hbx.py"
+          Set-Content -Path $unzip -Encoding utf8NoBOM -Value @'
+          import sys, zipfile
+          zip_path, dest = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(zip_path) as zf:
+              zf.extractall(dest)
+          '@
+          python $unzip $zip "C:\hbuilderx"
+          if ($LASTEXITCODE -ne 0) { throw "解压 HBuilderX 失败" }
           if (-not (Test-Path "C:\hbuilderx\HBuilderX\cli.exe")) {
             throw "HBuilderX cli.exe 不在解压目录里"
           }
