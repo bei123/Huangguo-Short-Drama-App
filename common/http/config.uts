@@ -19,7 +19,28 @@ export const HG_ENDPOINTS: string[] = [
 
 /** CDN 图片 Referer 仍用主站（文档约定） */
 export const HG_REFERER = 'https://huangguoai.com/'
-export const HG_PIC_CDN = 'https://pic.qnlycc.cn'
+/**
+ * 相对路径封面兜底；运行时由 image.uts 根据 /api/site/config → webp 动态覆盖。
+ * 请优先用 getCoverCdnBase()，不要再写死域名。
+ */
+export const HG_PIC_CDN = 'https://pic.hfdqcn.cn'
+
+/** 动态图床 base（https://host），空则回落 HG_PIC_CDN */
+let coverCdnBase = ''
+
+export function setCoverCdnBase(url: string): void {
+	const next = normalizeBaseUrl(url.trim())
+	if (next.indexOf('http://') == 0 || next.indexOf('https://') == 0) {
+		coverCdnBase = next
+	}
+}
+
+export function getCoverCdnBase(): string {
+	if (coverCdnBase.length > 0) {
+		return coverCdnBase
+	}
+	return HG_PIC_CDN
+}
 
 /** 默认 API base */
 export const HG_DEFAULT_BASE = 'https://huangguoai.com'
@@ -72,8 +93,9 @@ export function resolveCoverUrl(raw: string): string {
 	if (s.indexOf('http://') == 0 || s.indexOf('https://') == 0) {
 		return s
 	}
+	const cdn = getCoverCdnBase()
 	if (s.indexOf('/') == 0) {
-		return HG_PIC_CDN + s
+		return cdn + s
 	}
-	return HG_PIC_CDN + '/' + s
+	return cdn + '/' + s
 }

@@ -5,7 +5,7 @@ import { decryptImage, decryptCoverFileAsync } from '@/uni_modules/hg-edge'
 import { decryptImage } from '@/uni_modules/hg-edge'
 // #endif
 import { publicGet } from '../http/client.uts'
-import { HG_REFERER, resolveCoverUrl } from '../http/config.uts'
+import { HG_REFERER, resolveCoverUrl, setCoverCdnBase, getCoverCdnBase } from '../http/config.uts'
 
 const memCache = new Map<string, string>()
 /** 本地路径 → 缓存键，解码失败时能删掉对应条目 */
@@ -14,20 +14,19 @@ const inflight = new Map<string, Promise<string> | null>()
 
 const COVER_BASE_KEY = 'hg_cover_base'
 const COVER_HOST_KEY = 'hg_cover_hosts'
+const COVER_FETCHED_AT_KEY = 'hg_cover_fetched_at'
+/** 图床配置本地有效期；过期后下次加载会重新打 /api/site/config */
+const COVER_TTL_MS = 6 * 60 * 60 * 1000
 
 /**
- * 上次从 /api/site/config 的 webp 读到的图床。
- * base 优先，hosts 依次备用。配置没回来之前用这次探测到的名单。
+ * 图床完全跟站点走：/api/site/config → data.webp
+ * base 优先，hosts 备用；冷启动先读上次成功缓存，再拉最新。
  */
-let coverBase = 'https://new2.adjykj.com'
-let coverHosts: string[] = [
-	'pic.adjykj.com',
-	'new.adjykj.com',
-	'image.adjykj.com',
-	'pic.aluxvl.cn',
-	'huangguoai.com'
-]
+let coverBase = ''
+let coverHosts: string[] = [] as string[]
+let coverFetchedAt = 0
 let coverHostTask: Promise<void> | null = null
+let coverHostForceTask: Promise<void> | null = null
 
 /** 限制同时「下载+解密」张数；磁盘命中不占此槽 */
 const COVER_MAX_PARALLEL = 3
@@ -176,7 +175,21 @@ export function invalidateCoverFile(path: string): void {
 }
 
 async function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
-	await refreshCoverHosts()
+	await refreshCoverHosts(false)
+	try {
+		return await tryCoverUrls(url, cacheId)
+	} catch (first) {
+		// 全挂：强制重拉站点 webp 再试一轮（图床常换域名）
+		await refreshCoverHosts(true)
+		try {
+			return await tryCoverUrls(url, cacheId)
+		} catch (_) {
+			throw first as Error
+		}
+	}
+}
+
+async function tryCoverUrls(url: string, cacheId: string): Promise<string> {
 	const urls = coverCandidates(url)
 	let last = new Error('cover all hosts failed')
 	for (let i = 0; i < urls.length; i++) {
@@ -276,6 +289,11 @@ function downloadViaRequest(url: string, cacheId: string): Promise<string> {
 						return
 					}
 					const rawB64 = uni.arrayBufferToBase64(buf)
+					// CDN 软错误常返回 HTML/JSON，硬解只会得到 decrypt not image
+					if (isLikelyTextBodyB64(rawB64)) {
+						reject(new Error('cover not binary'))
+						return
+					}
 					const plainB64 = toPlainImageB64(rawB64)
 					const ext = guessExtFromB64(plainB64)
 					const outPath = buildCoverPath(cacheId, ext)
@@ -301,6 +319,17 @@ function downloadViaRequest(url: string, cacheId: string): Promise<string> {
 			}
 		})
 	})
+}
+
+/** base64 头像：`<`→P、`{`→ey、`[`→Ww —— 说明不是加密封面 */
+function isLikelyTextBodyB64(b64: string): boolean {
+	if (b64.indexOf('PGh') == 0 || b64.indexOf('PHT') == 0 || b64.indexOf('PCF') == 0) {
+		return true
+	}
+	if (b64.indexOf('ey') == 0 || b64.indexOf('ew') == 0 || b64.indexOf('Ww') == 0) {
+		return true
+	}
+	return false
 }
 
 function coverHeaders(): UTSJSONObject {
@@ -368,12 +397,13 @@ function swapHost(url: string, host: string): string {
 
 function coverCandidates(url: string): string[] {
 	const out: string[] = [] as string[]
-	const baseHost = hostOf(coverBase)
+	// 动态 base（webp.base）优先
+	const baseHost = hostOf(coverBase.length > 0 ? coverBase : getCoverCdnBase())
 	if (baseHost.length > 0) {
 		out.push(swapHost(url, baseHost))
 	}
 	for (let i = 0; i < coverHosts.length; i++) {
-		if (out.length >= 4) {
+		if (out.length >= 5) {
 			break
 		}
 		const host = coverHosts[i]
@@ -385,18 +415,52 @@ function coverCandidates(url: string): string[] {
 			out.push(next)
 		}
 	}
-	if (out.length < 4 && !listHas(out, url)) {
+	// 保留接口原链（含 auth_key），避免动态名单空窗时无图可下
+	if (!listHas(out, url)) {
 		out.push(url)
 	}
 	return out
 }
 
-/** 读 /api/site/config → data.webp，每个进程只拉一次 */
-export function refreshCoverHosts(): Promise<void> {
+function isCoverConfigStale(): boolean {
+	if (coverFetchedAt <= 0) {
+		return true
+	}
+	return (Date.now() - coverFetchedAt) > COVER_TTL_MS
+}
+
+/**
+ * 从 /api/site/config → data.webp 动态拉图床。
+ * force=true 时无视进行中的请求与 TTL，失败换线/全挂时可重拉。
+ */
+export function refreshCoverHosts(force: boolean = false): Promise<void> {
+	if (force) {
+		if (coverHostForceTask != null) {
+			return coverHostForceTask!
+		}
+		const task = pullCoverHosts().then(() => {
+			coverHostForceTask = null
+			coverHostTask = null
+		}, () => {
+			coverHostForceTask = null
+			coverHostTask = null
+		})
+		coverHostForceTask = task
+		coverHostTask = task
+		return task
+	}
+	// 未过期且已有配置：直接跳过，避免每次下图都打站点
+	if (!isCoverConfigStale() && (coverBase.length > 0 || coverHosts.length > 0)) {
+		return Promise.resolve()
+	}
 	if (coverHostTask != null) {
 		return coverHostTask!
 	}
-	const task = pullCoverHosts()
+	const task = pullCoverHosts().then(() => {
+		coverHostTask = null
+	}, () => {
+		coverHostTask = null
+	})
 	coverHostTask = task
 	return task
 }
@@ -412,31 +476,64 @@ async function pullCoverHosts(): Promise<void> {
 		if (webp == null) {
 			return
 		}
-		const base = (webp.getString('base') ?? '').trim()
-		if (base.indexOf('http://') == 0 || base.indexOf('https://') == 0) {
-			coverBase = base
-			uni.setStorageSync(COVER_BASE_KEY, coverBase)
-		}
-		const arr = webp.getArray('hosts')
-		if (arr == null) {
-			return
-		}
-		const list = arr as Array<any>
-		const hosts: string[] = [] as string[]
-		for (let i = 0; i < list.length; i++) {
-			const item = list[i]
-			const host = normalizeHost(item != null ? ('' + item) : '')
-			if (host.length > 0 && !hostListed(hosts, host)) {
-				hosts.push(host)
-			}
-		}
-		if (hosts.length > 0) {
-			coverHosts = hosts
-			uni.setStorageSync(COVER_HOST_KEY, hosts.join(','))
-		}
+		applyWebpConfig(webp)
+		coverFetchedAt = Date.now()
+		uni.setStorageSync(COVER_FETCHED_AT_KEY, '' + coverFetchedAt)
+		console.log('[cover] webp base=' + coverBase + ' hosts=' + coverHosts.length)
 	} catch (e) {
 		console.log('[cover] webp hosts ' + e)
 	}
+}
+
+function applyWebpConfig(webp: UTSJSONObject) {
+	const base = (webp.getString('base') ?? '').trim()
+	if (base.indexOf('http://') == 0 || base.indexOf('https://') == 0) {
+		coverBase = base
+		uni.setStorageSync(COVER_BASE_KEY, coverBase)
+		// 相对路径封面用 pic 宿主：优先 hosts[0]，否则从 base 推
+		const picHost = preferPicHost(coverHostsFromArr(webp), hostOf(base))
+		if (picHost.length > 0) {
+			setCoverCdnBase('https://' + picHost)
+		} else {
+			setCoverCdnBase(base)
+		}
+	}
+	const hosts = coverHostsFromArr(webp)
+	if (hosts.length > 0) {
+		coverHosts = hosts
+		uni.setStorageSync(COVER_HOST_KEY, hosts.join(','))
+	}
+}
+
+function coverHostsFromArr(webp: UTSJSONObject): string[] {
+	const arr = webp.getArray('hosts')
+	const hosts: string[] = [] as string[]
+	if (arr == null) {
+		return hosts
+	}
+	const list = arr as Array<any>
+	for (let i = 0; i < list.length; i++) {
+		const item = list[i]
+		const host = normalizeHost(item != null ? ('' + item) : '')
+		if (host.length > 0 && !hostListed(hosts, host)) {
+			hosts.push(host)
+		}
+	}
+	return hosts
+}
+
+/** 相对封面更常挂在 pic.* 上 */
+function preferPicHost(hosts: string[], fallback: string): string {
+	for (let i = 0; i < hosts.length; i++) {
+		const h = hosts[i]
+		if (h != null && h.indexOf('pic.') == 0) {
+			return h
+		}
+	}
+	if (hosts.length > 0 && hosts[0] != null) {
+		return hosts[0]!
+	}
+	return fallback
 }
 
 function normalizeHost(raw: string): string {
@@ -466,32 +563,49 @@ function hostListed(list: string[], host: string): boolean {
 }
 
 function applyStoredCoverHosts() {
+	const atRaw = uni.getStorageSync(COVER_FETCHED_AT_KEY) as string | null
+	if (atRaw != null && (atRaw as string).length > 0) {
+		const n = parseFloat(atRaw as string)
+		if (!isNaN(n) && n > 0) {
+			coverFetchedAt = n as number
+		}
+	}
 	const base = uni.getStorageSync(COVER_BASE_KEY) as string | null
 	if (base != null && (base as string).indexOf('http') == 0) {
 		coverBase = (base as string).trim()
 	}
 	const raw = uni.getStorageSync(COVER_HOST_KEY) as string | null
-	if (raw == null || (raw as string).length == 0) {
-		return
-	}
-	const parts = (raw as string).split(',')
 	const hosts: string[] = [] as string[]
-	for (let i = 0; i < parts.length; i++) {
-		const part = parts[i]
-		if (part == null) {
-			continue
-		}
-		const host = normalizeHost(part)
-		if (host.length > 0 && !hostListed(hosts, host)) {
-			hosts.push(host)
+	if (raw != null && (raw as string).length > 0) {
+		const parts = (raw as string).split(',')
+		for (let i = 0; i < parts.length; i++) {
+			const part = parts[i]
+			if (part == null) {
+				continue
+			}
+			const host = normalizeHost(part)
+			if (host.length > 0 && !hostListed(hosts, host)) {
+				hosts.push(host)
+			}
 		}
 	}
 	if (hosts.length > 0) {
 		coverHosts = hosts
 	}
+	// 同步相对路径 CDN
+	if (coverBase.length > 0) {
+		const picHost = preferPicHost(coverHosts, hostOf(coverBase))
+		if (picHost.length > 0) {
+			setCoverCdnBase('https://' + picHost)
+		} else {
+			setCoverCdnBase(coverBase)
+		}
+	}
 }
 
 applyStoredCoverHosts()
+// 启动拉最新；过期或从未拉过都会走网络
+refreshCoverHosts(isCoverConfigStale())
 
 function listHas(list: string[], url: string): boolean {
 	for (let i = 0; i < list.length; i++) {

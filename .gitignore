@@ -7,3 +7,4 @@ SSL/
 **/.DS_Store
 node_modules/
 relay/.wrangler/
+.codex/

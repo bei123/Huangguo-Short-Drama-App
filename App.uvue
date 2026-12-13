@@ -15,7 +15,8 @@
 		refreshTypeScale()
 		// 启动即探测线路，首页/刷短剧可更早放行
 		selectFastestEndpoint()
-		refreshCoverHosts()
+		// 图床跟站点 /api/site/config → webp，强制刷新一次
+		refreshCoverHosts(true)
 		setTimeout(() => {
 			checkAppUpdate(false)
 		}, 1600)

@@ -62,16 +62,16 @@
 							@touchcancel="onSpeedTouchCancel"
 							@longpress="onLongPressSpeed"
 						></view>
-						<!-- 全屏自绘控件 -->
-						<view v-if="customFullscreen && playUrl.length > 0" class="fs-hud">
-							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="togglePlayPause">
+						<!-- 全屏自绘控件：无操作自动隐藏 -->
+						<view v-if="customFullscreen && playUrl.length > 0 && controlsVisible" class="fs-hud">
+							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="onFsHudPlay">
 								<text class="fs-btn-text">{{videoPlaying ? '暂停' : '播放'}}</text>
 							</view>
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="exitCustomFullscreen">
 								<text class="fs-btn-text">退出</text>
 							</view>
 						</view>
-						<view v-else-if="playUrl.length > 0" class="fs-btn" hover-class="fs-btn-press" @click.stop="toggleCustomFullscreen">
+						<view v-else-if="playUrl.length > 0 && controlsVisible" class="fs-btn" hover-class="fs-btn-press" @click.stop="toggleCustomFullscreen">
 							<text class="fs-btn-text">全屏</text>
 						</view>
 						<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
@@ -109,9 +109,9 @@
 							<text class="center-play-icon">▶</text>
 						</view>
 						<!-- #endif -->
-						<!-- 全屏进度叠在画面底，不参与纵向占位 -->
+						<!-- 全屏进度叠在画面底；无操作自动隐藏 -->
 						<view
-							v-if="customFullscreen && pageVisible && playUrl.length > 0"
+							v-if="customFullscreen && pageVisible && playUrl.length > 0 && (controlsVisible || seeking)"
 							class="prog-wrap prog-wrap-fs"
 							:class="seeking ? 'prog-wrap-on' : ''"
 							@touchstart.stop="onProgStart"
@@ -130,9 +130,9 @@
 							</view>
 						</view>
 					</view>
-					<!-- 非全屏进度条 -->
+					<!-- 非全屏进度条：无操作自动隐藏 -->
 					<view
-						v-if="!customFullscreen && pageVisible && playUrl.length > 0"
+						v-if="!customFullscreen && pageVisible && playUrl.length > 0 && (controlsVisible || seeking)"
 						class="prog-wrap"
 						:class="seeking ? 'prog-wrap-on' : ''"
 						@touchstart.stop="onProgStart"
@@ -342,6 +342,10 @@
 	const playerH = ref(Math.floor(playerW.value * 0.56))
 	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效 */
 	const customFullscreen = ref(false)
+	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
+	const controlsVisible = ref(true)
+	const CONTROLS_IDLE_MS = 2600
+	let controlsHideTimer: number = 0
 	const DETAIL_NAV_H = 44
 	const detailNavStyle = ref('')
 	const playerBlockStyle = ref('')
@@ -370,24 +374,34 @@
 	let rateClosing = false
 	let rateAnimTimer: number = 0
 
+	/** 横屏全屏用屏幕长边。原生 video 不跟父级百分比走，宽高必须写在 video 自己身上 */
+	function applyFullscreenBox() {
+		refreshLayout()
+		const info = uni.getWindowInfo()
+		let w = info.screenWidth
+		let h = info.screenHeight
+		if (w <= 0 || h <= 0) {
+			w = getWindowWidth()
+			h = getWindowHeight()
+		}
+		if (w < h) {
+			const tmp = w
+			w = h
+			h = tmp
+		}
+		const box = 'width:' + w + 'px;height:' + h + 'px;'
+		playerBlockStyle.value = box
+		playerWrapStyle.value = box
+		playerStyle.value = box
+	}
+
 	function syncPlayerBoxStyles() {
-		// video 固定 100% 填满容器，只改外层尺寸，避免改 video 宽高触发原生重载
-		playerStyle.value = 'width:100%;height:100%;'
 		if (customFullscreen.value) {
-			const w = getWindowWidth()
-			const h = getWindowHeight()
-			// 旋转未完成时宽仍小于高：先用 100%，避免竖屏像素把画面压到下半屏
-			if (w <= 0 || h <= 0 || w < h) {
-				playerBlockStyle.value = 'width:100%;height:100%;'
-				playerWrapStyle.value = 'width:100%;height:100%;'
-			} else {
-				const box = 'width:' + w + 'px;height:' + h + 'px;'
-				playerBlockStyle.value = box
-				playerWrapStyle.value = box
-			}
+			applyFullscreenBox()
 		} else {
 			playerBlockStyle.value = ''
 			playerWrapStyle.value = 'height:' + playerH.value + 'px;'
+			playerStyle.value = 'width:100%;height:' + playerH.value + 'px;'
 		}
 	}
 
@@ -407,7 +421,8 @@
 		}
 		const rateExtra = showRatePanel.value ? 120 : 0
 		const navH = statusH + DETAIL_NAV_H
-		const panelH = winH - navH - playerH.value - PROG_STRIP_H - HEADER_STRIP_H - rateExtra
+		const progH = (controlsVisible.value || seeking.value) ? PROG_STRIP_H : 0
+		const panelH = winH - navH - playerH.value - progH - HEADER_STRIP_H - rateExtra
 		const panel = panelH > 160 ? panelH : 160
 		bodyPanelStyle.value = 'height:' + panel + 'px'
 		const inputH = bodyTab.value == 2 ? (CMT_INPUT_H + cmtInputPad) : 0
@@ -830,10 +845,51 @@
 		}
 	}
 
+	function clearControlsHideTimer() {
+		if (controlsHideTimer != 0) {
+			clearTimeout(controlsHideTimer)
+			controlsHideTimer = 0
+		}
+	}
+
+	function scheduleControlsHide() {
+		clearControlsHideTimer()
+		if (seeking.value || !videoPlaying.value || speedBoost.value) {
+			return
+		}
+		controlsHideTimer = setTimeout(() => {
+			controlsHideTimer = 0
+			if (seeking.value || !videoPlaying.value || speedBoost.value) {
+				return
+			}
+			controlsVisible.value = false
+			if (!customFullscreen.value) {
+				syncDetailLayout()
+			}
+		}, CONTROLS_IDLE_MS) as number
+	}
+
+	function bumpControls(show: boolean = true) {
+		if (show) {
+			const was = controlsVisible.value
+			controlsVisible.value = true
+			if (!was && !customFullscreen.value) {
+				syncDetailLayout()
+			}
+		}
+		scheduleControlsHide()
+	}
+
+	function onFsHudPlay() {
+		bumpControls(true)
+		togglePlayPause()
+	}
+
 	function onProgStart(e: UniTouchEvent) {
 		if (playDuration.value <= 0 || speedBoost.value) {
 			return
 		}
+		bumpControls(true)
 		clearSpeedHoldTimer()
 		speedGestureActive = false
 		wasPlayingBeforeSeek = videoPlaying.value
@@ -891,6 +947,7 @@
 		seeking.value = false
 		wasPlayingBeforeSeek = false
 		persistProgress(true)
+		bumpControls(true)
 	}
 
 	function onTimeUpdate(e: UniVideoTimeUpdateEvent) {
@@ -978,17 +1035,15 @@
 		speedGestureActive = false
 		speedLongPressFired = false
 		customFullscreen.value = true
-		// 旋转完成前先用 100% 占位，避免把竖屏像素锁进横屏
-		playerBlockStyle.value = 'width:100%;height:100%;'
-		playerWrapStyle.value = 'width:100%;height:100%;'
-		playerStyle.value = 'width:100%;height:100%;'
+		bumpControls(true)
+		applyFullscreenBox()
 		applyFullscreenChrome(true)
 		setTimeout(() => {
 			relayoutAfterOrient()
-		}, 260)
+		}, 280)
 		setTimeout(() => {
 			relayoutAfterOrient()
-		}, 520)
+		}, 700)
 	}
 
 	function exitCustomFullscreen() {
@@ -1000,7 +1055,8 @@
 		speedGestureActive = false
 		speedLongPressFired = false
 		customFullscreen.value = false
-		playerStyle.value = 'width:100%;height:100%;'
+		bumpControls(true)
+		playerStyle.value = 'width:100%;height:' + playerH.value + 'px;'
 		applyFullscreenChrome(false)
 		setTimeout(() => {
 			relayoutAfterOrient()
@@ -1094,6 +1150,8 @@
 		}
 		speedLongPressFired = true
 		speedBoost.value = true
+		clearControlsHideTimer()
+		controlsVisible.value = false
 		haptic('medium')
 		try {
 			const ctx = uni.createVideoContext('detailPlayer')
@@ -1133,11 +1191,17 @@
 		const boosted = speedBoost.value || speedLongPressFired
 		if (boosted) {
 			endSpeedBoost()
+			bumpControls(true)
 		} else if (speedGestureActive) {
-			// 短触：切换暂停/播放（全屏无原生暂停键时必需）
 			const held = Date.now() - speedTouchAt
 			if (held < SPEED_HOLD_MS) {
-				togglePlayPause()
+				// 控件已藏：先唤出，不打断播放；已显示则短触暂停/播放
+				if (!controlsVisible.value) {
+					bumpControls(true)
+				} else {
+					togglePlayPause()
+					bumpControls(true)
+				}
 			}
 		}
 		speedGestureActive = false
@@ -1156,6 +1220,7 @@
 	/** 停声并卸掉 video 节点（原生播放器随节点销毁） */
 	function destroyPlayer() {
 		clearSpeedHoldTimer()
+		clearControlsHideTimer()
 		speedGestureActive = false
 		speedLongPressFired = false
 		endSpeedBoost()
@@ -1170,6 +1235,7 @@
 			playUrl.value = ''
 		}
 		videoPlaying.value = false
+		controlsVisible.value = true
 		playerKey.value = playerKey.value + 1
 	}
 
@@ -1449,6 +1515,7 @@
 		if (speedBoost.value) {
 			applyBoostRate()
 		}
+		scheduleControlsHide()
 	}
 
 	function onVideoPause() {
@@ -1456,6 +1523,8 @@
 			return
 		}
 		videoPlaying.value = false
+		bumpControls(true)
+		clearControlsHideTimer()
 	}
 
 	function tapCenterPlay() {
@@ -1512,6 +1581,7 @@
 	})
 
 	onUnload(() => {
+		clearControlsHideTimer()
 		exitCustomFullscreen()
 		endSpeedBoost()
 		persistProgress(true)
@@ -1654,6 +1724,8 @@
 		position: absolute;
 		left: 0;
 		top: 0;
+		right: 0;
+		bottom: 0;
 		overflow: hidden;
 	}
 	.player {

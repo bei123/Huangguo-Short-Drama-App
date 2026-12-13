@@ -238,6 +238,10 @@ object DxCrypto {
         if (raw.size < 16) {
             throw IllegalStateException("image too short")
         }
+        // CDN / 网关错误页：别硬解成「decrypt not image」
+        if (looksLikeTextPayload(raw)) {
+            throw IllegalStateException("cover not binary")
+        }
         try {
             val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(IMAGE_KEY, "AES"), IvParameterSpec(IMAGE_IV))
@@ -338,6 +342,25 @@ object DxCrypto {
         } catch (_: Throwable) {
             plain
         }
+    }
+
+    private fun looksLikeTextPayload(b: ByteArray): Boolean {
+        if (b.isEmpty()) {
+            return false
+        }
+        var i = 0
+        // UTF-8 BOM
+        if (b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte()) {
+            i = 3
+        }
+        while (i < b.size && (b[i] == 0x20.toByte() || b[i] == 0x0A.toByte() || b[i] == 0x0D.toByte() || b[i] == 0x09.toByte())) {
+            i++
+        }
+        if (i >= b.size) {
+            return false
+        }
+        val c = b[i]
+        return c == '<'.code.toByte() || c == '{'.code.toByte() || c == '['.code.toByte()
     }
 
     private fun isImageMagic(b: ByteArray): Boolean {
