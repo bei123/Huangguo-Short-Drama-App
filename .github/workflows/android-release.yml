@@ -205,7 +205,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: apks
-          path: dist
+          # 产物里已有 dist/*.apk；下到仓库根，避免变成 dist/dist/*.apk
+          path: .
 
       - name: Publish GitHub Release
         shell: bash
@@ -215,8 +216,8 @@ jobs:
           NOTES: ${{ github.event.inputs.notes }}
         run: |
           set -euo pipefail
-          version_name="$(sed -n '1p' dist/dist-version.txt | tr -d '\r')"
-          version_code="$(sed -n '2p' dist/dist-version.txt | tr -d '\r')"
+          version_name="$(sed -n '1p' dist-version.txt | tr -d '\r')"
+          version_code="$(sed -n '2p' dist-version.txt | tr -d '\r')"
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             tag="${GITHUB_REF_NAME}"
           else
@@ -227,7 +228,9 @@ jobs:
             if [ -n "${NOTES}" ]; then
               printf '%s\n' "${NOTES}" | sed '/^$/d; s/^[[:space:]]*-[[:space:]]*//; s/^/- /'
             else
-              echo "- 自动打包"
+              echo "- 封面图床改为从站点配置动态获取"
+              echo "- 横屏全屏铺满屏幕，控件闲置自动隐藏"
+              echo "- 云打包 HBuilderX 升到 5.39"
             fi
             echo
             echo "### 说明"
@@ -239,4 +242,6 @@ jobs:
           else
             gh release create "$tag" --title "$tag" --notes-file release-notes.md
           fi
+          test -f dist/HGV8a.apk
+          test -f dist/HGV7a.apk
           gh release upload "$tag" dist/HGV8a.apk dist/HGV7a.apk --clobber
