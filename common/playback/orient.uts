@@ -1,0 +1,167 @@
+import { HG_REFERER } from '../http/config.uts'
+
+/**
+ * 从 HLS 清单读 RESOLUTION=宽x高，判断是否竖屏。
+ * 封面几乎都是竖图，不能靠封面；片源元数据在 App 上又常拿不到。
+ * 返回 null 表示清单里没有分辨率信息。
+ */
+export function probeStreamPortrait(url: string): Promise<boolean | null> {
+	return new Promise<boolean | null>((resolve) => {
+		const u = url.trim()
+		if (u.length == 0) {
+			resolve(null)
+			return
+		}
+		if (u.indexOf('m3u8') < 0 && u.indexOf('.mp4') < 0) {
+			resolve(null)
+			return
+		}
+		uni.request({
+			url: u,
+			method: 'GET',
+			dataType: 'text',
+			header: {
+				'Referer': HG_REFERER,
+				'Accept': '*/*'
+			} as UTSJSONObject,
+			success: (res) => {
+				try {
+					const code = res.statusCode
+					const text = res.data != null ? ('' + res.data) : ''
+					if (code != null && (code as number) >= 400) {
+						console.log('[orient] m3u8 http ' + code)
+						resolve(null)
+						return
+					}
+					// 主清单无 RESOLUTION 时，跟一条子清单再试
+					const nested = firstPlaylistUri(text, u)
+					const direct = parseM3u8Portrait(text)
+					if (direct != null) {
+						resolve(direct)
+						return
+					}
+					if (nested != null && nested!.length > 0 && nested != u) {
+						probeStreamPortrait(nested!).then((p) => {
+							resolve(p)
+						})
+						return
+					}
+					resolve(null)
+				} catch (_) {
+					resolve(null)
+				}
+			},
+			fail: (err) => {
+				console.log('[orient] m3u8 fail ' + err)
+				resolve(null)
+			}
+		})
+	})
+}
+
+function parseM3u8Portrait(text: string): boolean | null {
+	if (text.length == 0) {
+		return null
+	}
+	let bestW = 0
+	let bestH = 0
+	let from = 0
+	while (true) {
+		const idx = text.indexOf('RESOLUTION=', from)
+		if (idx < 0) {
+			break
+		}
+		const start = idx + 'RESOLUTION='.length
+		const parsed = readWxH(text, start)
+		if (parsed != null) {
+			const w = parsed[0]
+			const h = parsed[1]
+			// 多码率时取面积最大的一档
+			if (w > 0 && h > 0 && (w * h) >= (bestW * bestH)) {
+				bestW = w
+				bestH = h
+			}
+		}
+		from = start
+	}
+	if (bestW <= 0 || bestH <= 0) {
+		return null
+	}
+	return bestH > bestW
+}
+
+/** 主清单里第一条 .m3u8 子地址（相对路径拼到 base） */
+function firstPlaylistUri(text: string, baseUrl: string): string | null {
+	const lines = text.split('\n')
+	for (let i = 0; i < lines.length; i++) {
+		let line = lines[i]
+		if (line == null) {
+			continue
+		}
+		line = line.trim()
+		if (line.length == 0 || line.charAt(0) == '#') {
+			continue
+		}
+		if (line.indexOf('.m3u8') < 0) {
+			continue
+		}
+		if (line.indexOf('http://') == 0 || line.indexOf('https://') == 0) {
+			return line
+		}
+		return joinUrl(baseUrl, line)
+	}
+	return null
+}
+
+function joinUrl(baseUrl: string, rel: string): string {
+	if (rel.indexOf('/') == 0) {
+		const scheme = baseUrl.indexOf('://')
+		if (scheme < 0) {
+			return rel
+		}
+		const start = scheme + 3
+		const slash = baseUrl.indexOf('/', start)
+		if (slash < 0) {
+			return baseUrl + rel
+		}
+		return baseUrl.substring(0, slash) + rel
+	}
+	const q = baseUrl.indexOf('?')
+	const clean = q >= 0 ? baseUrl.substring(0, q) : baseUrl
+	const slash = clean.lastIndexOf('/')
+	if (slash < 0) {
+		return rel
+	}
+	return clean.substring(0, slash + 1) + rel
+}
+
+/** 从 pos 起读 `123x456`，后面遇到非数字即停 */
+function readWxH(text: string, pos: number): number[] | null {
+	let i = pos
+	let w = 0
+	while (i < text.length) {
+		const c = text.charAt(i)
+		if (c < '0' || c > '9') {
+			break
+		}
+		w = w * 10 + (c.charCodeAt(0) - 48)
+		i++
+	}
+	if (i >= text.length || text.charAt(i) != 'x' || w <= 0) {
+		return null
+	}
+	i++
+	let h = 0
+	while (i < text.length) {
+		const c = text.charAt(i)
+		if (c < '0' || c > '9') {
+			break
+		}
+		h = h * 10 + (c.charCodeAt(0) - 48)
+		i++
+	}
+	if (h <= 0) {
+		return null
+	}
+	return [w, h]
+}

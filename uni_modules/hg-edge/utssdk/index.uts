@@ -9,7 +9,8 @@ import {
 	DecryptCoverFileAsync,
 	RandomHex32,
 	ClearEdgeSessions,
-	BodyPointSize
+	BodyPointSize,
+	ProbeVideoSize
 } from './interface.uts'
 
 export type {
@@ -19,7 +20,8 @@ export type {
 	DecryptCoverFileAsync,
 	RandomHex32,
 	ClearEdgeSessions,
-	BodyPointSize
+	BodyPointSize,
+	ProbeVideoSize
 } from './interface.uts'
 
 function notSupported(name: string): Error {
@@ -62,4 +64,8 @@ export const clearEdgeSessions: ClearEdgeSessions = function (): void {
 
 export const bodyPointSize: BodyPointSize = function (): number {
 	return 17
+}
+
+export const probeVideoSize: ProbeVideoSize = function (_url: string, _referer: string): Promise<string> {
+	return Promise.resolve('')
 }

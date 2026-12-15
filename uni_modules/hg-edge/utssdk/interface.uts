@@ -41,3 +41,9 @@ export type ClearEdgeSessions = () => void
  * - 其它：17
  */
 export type BodyPointSize = () => number
+
+/**
+ * 探测网络视频宽高，返回 `"宽x高"`；失败返回空串。
+ * 仅 Android 有实现（MediaPlayer）；用于全屏横竖判断。
+ */
+export type ProbeVideoSize = (url: string, referer: string) => Promise<string>

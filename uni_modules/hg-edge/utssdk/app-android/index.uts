@@ -1,5 +1,5 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize } from '../interface.uts'
-import { DxCrypto } from 'uts.sdk.modules.hgEdge'
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize } from '../interface.uts'
+import { DxCrypto, VideoOrient } from 'uts.sdk.modules.hgEdge'
 import { UTSAndroid } from 'io.dcloud.uts'
 
 const API_BASE_KEY = 'hg_api_base'
@@ -462,4 +462,35 @@ export const bodyPointSize: BodyPointSize = function (): number {
 		console.log('[hg-edge] bodyPointSize/fontScale ' + e)
 	}
 	return 17
+}
+
+/** 后台探测宽高，返回 "1920x1080" 或 "" */
+export const probeVideoSize: ProbeVideoSize = function (url: string, referer: string): Promise<string> {
+	return new Promise<string>((resolve) => {
+		const ctx = UTSAndroid.getAppContext()
+		if (ctx == null) {
+			resolve('')
+			return
+		}
+		const appCtx = ctx!
+		UTSAndroid.getDispatcher('io').async((_io) => {
+			let out = ''
+			try {
+				const size = VideoOrient.probeSize(appCtx, url, referer, 10000)
+				if (size != null) {
+					const w = size[0]
+					const h = size[1]
+					if (w != null && h != null && w > 0 && h > 0) {
+						out = '' + w + 'x' + h
+					}
+				}
+			} catch (e) {
+				console.log('[hg-edge] probeVideoSize ' + e)
+			}
+			const result = out
+			UTSAndroid.getDispatcher('main').async((_main) => {
+				resolve(result)
+			}, null)
+		}, null)
+	})
 }

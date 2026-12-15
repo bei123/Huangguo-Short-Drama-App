@@ -200,6 +200,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 要拿得到 tag 指向的提交，用来生成「本版要点」
+          fetch-depth: 0
 
       - name: Download APKs
         uses: actions/download-artifact@v4
@@ -228,9 +231,18 @@ jobs:
             if [ -n "${NOTES}" ]; then
               printf '%s\n' "${NOTES}" | sed '/^$/d; s/^[[:space:]]*-[[:space:]]*//; s/^/- /'
             else
-              echo "- 封面图床改为从站点配置动态获取"
-              echo "- 横屏全屏铺满屏幕，控件闲置自动隐藏"
-              echo "- 云打包 HBuilderX 升到 5.39"
+              # 手动 notes 为空时：用 tag 对应提交的 message（跳过 Co-authored-by）
+              raw=""
+              if git rev-parse "refs/tags/${tag}" >/dev/null 2>&1; then
+                raw="$(git log -1 --format=%B "refs/tags/${tag}")"
+              elif git rev-parse "${tag}" >/dev/null 2>&1; then
+                raw="$(git log -1 --format=%B "${tag}")"
+              else
+                raw="$(git log -1 --format=%B HEAD)"
+              fi
+              printf '%s\n' "${raw}" \
+                | sed -E '/^[[:space:]]*$/d; /^Co-authored-by:/Id; /^Signed-off-by:/Id; s/^[[:space:]]*-[[:space:]]*//; s/^/- /' \
+                || echo "- 自动打包"
             fi
             echo
             echo "### 说明"

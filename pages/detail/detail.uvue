@@ -40,12 +40,13 @@
 							:show-progress="false"
 							:show-loading="true"
 							:enable-progress-gesture="false"
-							object-fit="contain"
+							:object-fit="playerObjectFit"
 							@play="onVideoPlay"
 							@pause="onVideoPause"
 							@ended="onVideoEnded"
 							@error="onPlayError"
 							@timeupdate="onTimeUpdate"
+							@loadedmetadata="onVideoMeta"
 							@fullscreenchange="onNativeFullscreenChange"
 						></video>
 						<view v-else class="player-placeholder" :style="playerStyle">
@@ -63,7 +64,7 @@
 							@longpress="onLongPressSpeed"
 						></view>
 						<!-- 全屏自绘控件：无操作自动隐藏 -->
-						<view v-if="customFullscreen && playUrl.length > 0 && controlsVisible" class="fs-hud">
+						<view v-if="customFullscreen && playUrl.length > 0 && controlsVisible" class="fs-hud" :style="fsTopOverlayStyle">
 							<view class="fs-hud-btn" hover-class="fs-btn-press" @click.stop="onFsHudPlay">
 								<text class="fs-btn-text">{{videoPlaying ? '暂停' : '播放'}}</text>
 							</view>
@@ -77,7 +78,7 @@
 						<view v-if="customFullscreen && !videoPlaying && !speedBoost && playUrl.length > 0" class="center-play" @click.stop="togglePlayPause">
 							<text class="center-play-icon">▶</text>
 						</view>
-						<view v-if="speedBoost" class="speed-badge">
+						<view v-if="speedBoost" class="speed-badge" :style="speedBadgeStyle">
 							<text class="speed-badge-text">2×</text>
 						</view>
 						<!-- 拖动预览：迷你 video 跟手 seek，画面随进度变（封面只作垫底） -->
@@ -328,10 +329,15 @@
 	import { isLoggedIn, getUser } from '../../common/auth/session.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
-	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
+	import { probeStreamPortrait } from '../../common/playback/orient.uts'
+	import { HG_REFERER } from '../../common/http/config.uts'
 	import { DUR_PANEL, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
+	// #ifdef APP-ANDROID
+	import { probeVideoSize } from '@/uni_modules/hg-edge'
+	// #endif
 
 	refreshLayout()
 	/** 进度条 / 标题条 / Tab 条；scroll-view 在 App 上需明确像素高才能滚 */
@@ -342,6 +348,16 @@
 	const playerH = ref(Math.floor(playerW.value * 0.56))
 	/** 应用内全屏：保留页面手势，原生全屏长按倍速无效 */
 	const customFullscreen = ref(false)
+	/**
+	 * 全屏横竖（需探测后才可信）：
+	 * - 未知：竖屏页面 + contain（横竖都正着，竖片暂不铺满）
+	 * - 竖片：竖屏 + cover 铺满
+	 * - 横片：横屏页面 + contain
+	 */
+	const videoOrientKnown = ref(false)
+	const videoIsPortrait = ref(false)
+	/** 片源元数据已判定，优先级最高 */
+	let videoOrientFromMeta = false
 	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
 	const controlsVisible = ref(true)
 	const CONTROLS_IDLE_MS = 2600
@@ -351,6 +367,13 @@
 	const playerBlockStyle = ref('')
 	const playerWrapStyle = ref('')
 	const playerStyle = ref('')
+	/** 仅「已确认竖片」全屏时 cover；其余 contain */
+	const playerObjectFit = computed((): string => {
+		if (customFullscreen.value && videoOrientKnown.value && videoIsPortrait.value) {
+			return 'cover'
+		}
+		return 'contain'
+	})
 	const activePlayerH = computed((): number => {
 		if (customFullscreen.value) {
 			const h = getWindowHeight()
@@ -360,6 +383,15 @@
 	})
 	const fsCoverW = computed((): number => {
 		return customFullscreen.value ? getWindowWidth() : playerW.value
+	})
+	/** 竖屏全屏顶栏/2× 避开挖孔；横屏全屏顶边一般无孔，只留少量间距 */
+	const fsTopOverlayStyle = computed((): string => {
+		const top = customFullscreen.value ? (getSafeTop() + 10) : 16
+		return 'top:' + top + 'px;'
+	})
+	const speedBadgeStyle = computed((): string => {
+		const top = customFullscreen.value ? (getSafeTop() + 10) : 12
+		return 'top:' + top + 'px;'
 	})
 	let speedTouchAt = 0
 	const bodyPanelStyle = ref('')
@@ -374,7 +406,10 @@
 	let rateClosing = false
 	let rateAnimTimer: number = 0
 
-	/** 横屏全屏用屏幕长边。原生 video 不跟父级百分比走，宽高必须写在 video 自己身上 */
+	/**
+	 * 全屏尺寸写在 video 自己身上（原生不跟父级百分比）。
+	 * 已确认横片 → 横屏长边×短边；否则保持竖屏短边×长边。
+	 */
 	function applyFullscreenBox() {
 		refreshLayout()
 		const info = uni.getWindowInfo()
@@ -384,10 +419,19 @@
 			w = getWindowWidth()
 			h = getWindowHeight()
 		}
-		if (w < h) {
-			const tmp = w
-			w = h
-			h = tmp
+		const wantLandscape = videoOrientKnown.value && !videoIsPortrait.value
+		if (wantLandscape) {
+			if (w < h) {
+				const tmp = w
+				w = h
+				h = tmp
+			}
+		} else {
+			if (w > h) {
+				const tmp = w
+				w = h
+				h = tmp
+			}
 		}
 		const box = 'width:' + w + 'px;height:' + h + 'px;'
 		playerBlockStyle.value = box
@@ -655,6 +699,7 @@
 			playUrl.value = info.url
 			expiresAt.value = info.expiresAt
 			playTip.value = ''
+			inferOrientFromStream(info.url)
 			if (isLoggedIn()) {
 				syncHistory(videoId.value, startEp)
 			}
@@ -970,6 +1015,86 @@
 		resumeInitialTime.value = 0
 	}
 
+	function applyVideoOrient(portrait: boolean, fromMeta: boolean) {
+		if (fromMeta) {
+			videoOrientFromMeta = true
+		} else if (videoOrientFromMeta) {
+			return
+		}
+		const changed = !videoOrientKnown.value || videoIsPortrait.value != portrait
+		videoOrientKnown.value = true
+		videoIsPortrait.value = portrait
+		if (!changed) {
+			return
+		}
+		if (customFullscreen.value) {
+			applyFullscreenBox()
+			applyFullscreenChrome(true)
+			setTimeout(() => {
+				relayoutAfterOrient()
+			}, 200)
+		}
+	}
+
+	/** 元数据到了再判定竖/横屏，已在全屏则立刻重排 */
+	function onVideoMeta(e: UniVideoLoadedMetadataEvent) {
+		let w = 0
+		let h = 0
+		try {
+			console.log('[detail] meta ' + JSON.stringify(e))
+			w = e.detail.width
+			h = e.detail.height
+		} catch (err) {
+			console.log('[detail] meta parse ' + err)
+			return
+		}
+		if (w <= 0 || h <= 0) {
+			return
+		}
+		const portrait = h > w
+		console.log('[detail] video size ' + w + 'x' + h + (portrait ? ' portrait' : ' landscape'))
+		applyVideoOrient(portrait, true)
+	}
+
+	function applyOrientFromSizeString(size: string): boolean {
+		const x = size.indexOf('x')
+		if (x <= 0) {
+			return false
+		}
+		const w = parseFloat(size.substring(0, x))
+		const h = parseFloat(size.substring(x + 1))
+		if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) {
+			return false
+		}
+		console.log('[detail] native size ' + w + 'x' + h + (h > w ? ' portrait' : ' landscape'))
+		applyVideoOrient(h > w, false)
+		return true
+	}
+
+	/** m3u8 RESOLUTION → 不行再 MediaPlayer 探测真实宽高 */
+	function inferOrientFromStream(url: string) {
+		if (videoOrientFromMeta) {
+			return
+		}
+		probeStreamPortrait(url).then((portrait) => {
+			if (portrait != null) {
+				console.log('[detail] stream orient ' + (portrait! ? 'portrait' : 'landscape'))
+				applyVideoOrient(portrait!, false)
+				return
+			}
+			console.log('[detail] stream orient unknown, try native')
+			// #ifdef APP-ANDROID
+			probeVideoSize(url, HG_REFERER).then((size) => {
+				if (size.length > 0) {
+					applyOrientFromSizeString(size)
+				} else {
+					console.log('[detail] native size empty')
+				}
+			})
+			// #endif
+		})
+	}
+
 	function setPlaybackRate(rate: number) {
 		try {
 			const ctx = uni.createVideoContext('detailPlayer')
@@ -986,8 +1111,10 @@
 			if (pages.length > 0) {
 				const page = pages[pages.length - 1]
 				if (enter) {
+					// 仅「已确认横片」才旋到横屏；未知/竖片保持竖屏，避免竖片被转歪
+					const land = videoOrientKnown.value && !videoIsPortrait.value
 					page.setPageStyle({
-						pageOrientation: 'landscape',
+						pageOrientation: land ? 'landscape' : 'portrait',
 						hideStatusBar: true,
 						hideBottomNavigationIndicator: true
 					} as UTSJSONObject)
@@ -1227,6 +1354,10 @@
 		persistProgress(true)
 		resetProgress()
 		resumeInitialTime.value = 0
+		// 切集：回到未知态，等 m3u8 / MediaPlayer / 元数据
+		videoOrientKnown.value = false
+		videoIsPortrait.value = false
+		videoOrientFromMeta = false
 		try {
 			const ctx = uni.createVideoContext('detailPlayer')
 			ctx.pause()
@@ -1263,6 +1394,7 @@
 			playUrl.value = info.url
 			expiresAt.value = info.expiresAt
 			playTip.value = ''
+			inferOrientFromStream(info.url)
 			if (isLoggedIn()) {
 				syncHistory(videoId.value, ep)
 			}
@@ -1762,7 +1894,7 @@
 	.fs-hud {
 		position: absolute;
 		right: 16px;
-		top: 16px;
+		/* top 由 fsTopOverlayStyle 动态避让挖孔 */
 		z-index: 16;
 		flex-direction: row;
 		align-items: center;
@@ -1798,7 +1930,7 @@
 		position: absolute;
 		left: 0;
 		right: 0;
-		top: 12px;
+		/* top 由 speedBadgeStyle 动态避让挖孔 */
 		align-items: center;
 		z-index: 12;
 	}
