@@ -358,6 +358,8 @@
 	const videoIsPortrait = ref(false)
 	/** 片源元数据已判定，优先级最高 */
 	let videoOrientFromMeta = false
+	/** 切集/销毁时递增，作废上一集未完成的 m3u8 / MediaPlayer / meta 回调 */
+	let videoOrientEpoch = 0
 	/** 进度条 / 全屏按钮：有操作显示，闲置自动藏 */
 	const controlsVisible = ref(true)
 	const CONTROLS_IDLE_MS = 2600
@@ -1015,7 +1017,10 @@
 		resumeInitialTime.value = 0
 	}
 
-	function applyVideoOrient(portrait: boolean, fromMeta: boolean) {
+	function applyVideoOrient(portrait: boolean, fromMeta: boolean, epoch: number) {
+		if (epoch != videoOrientEpoch) {
+			return
+		}
 		if (fromMeta) {
 			videoOrientFromMeta = true
 		} else if (videoOrientFromMeta) {
@@ -1030,7 +1035,11 @@
 		if (customFullscreen.value) {
 			applyFullscreenBox()
 			applyFullscreenChrome(true)
+			const layoutEpoch = epoch
 			setTimeout(() => {
+				if (layoutEpoch != videoOrientEpoch) {
+					return
+				}
 				relayoutAfterOrient()
 			}, 200)
 		}
@@ -1038,6 +1047,7 @@
 
 	/** 元数据到了再判定竖/横屏，已在全屏则立刻重排 */
 	function onVideoMeta(e: UniVideoLoadedMetadataEvent) {
+		const epoch = videoOrientEpoch
 		let w = 0
 		let h = 0
 		try {
@@ -1053,10 +1063,13 @@
 		}
 		const portrait = h > w
 		console.log('[detail] video size ' + w + 'x' + h + (portrait ? ' portrait' : ' landscape'))
-		applyVideoOrient(portrait, true)
+		applyVideoOrient(portrait, true, epoch)
 	}
 
-	function applyOrientFromSizeString(size: string): boolean {
+	function applyOrientFromSizeString(size: string, epoch: number): boolean {
+		if (epoch != videoOrientEpoch) {
+			return false
+		}
 		const x = size.indexOf('x')
 		if (x <= 0) {
 			return false
@@ -1067,26 +1080,33 @@
 			return false
 		}
 		console.log('[detail] native size ' + w + 'x' + h + (h > w ? ' portrait' : ' landscape'))
-		applyVideoOrient(h > w, false)
+		applyVideoOrient(h > w, false, epoch)
 		return true
 	}
 
 	/** m3u8 RESOLUTION → 不行再 MediaPlayer 探测真实宽高 */
 	function inferOrientFromStream(url: string) {
+		const epoch = videoOrientEpoch
 		if (videoOrientFromMeta) {
 			return
 		}
 		probeStreamPortrait(url).then((portrait) => {
+			if (epoch != videoOrientEpoch) {
+				return
+			}
 			if (portrait != null) {
 				console.log('[detail] stream orient ' + (portrait! ? 'portrait' : 'landscape'))
-				applyVideoOrient(portrait!, false)
+				applyVideoOrient(portrait!, false, epoch)
 				return
 			}
 			console.log('[detail] stream orient unknown, try native')
 			// #ifdef APP-ANDROID
 			probeVideoSize(url, HG_REFERER).then((size) => {
+				if (epoch != videoOrientEpoch) {
+					return
+				}
 				if (size.length > 0) {
-					applyOrientFromSizeString(size)
+					applyOrientFromSizeString(size, epoch)
 				} else {
 					console.log('[detail] native size empty')
 				}
@@ -1354,7 +1374,8 @@
 		persistProgress(true)
 		resetProgress()
 		resumeInitialTime.value = 0
-		// 切集：回到未知态，等 m3u8 / MediaPlayer / 元数据
+		// 切集：作废上一集异步探测，回到未知态
+		videoOrientEpoch++
 		videoOrientKnown.value = false
 		videoIsPortrait.value = false
 		videoOrientFromMeta = false
