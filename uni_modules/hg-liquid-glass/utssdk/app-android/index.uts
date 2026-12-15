@@ -10,7 +10,8 @@ import { UTSAndroid } from 'io.dcloud.uts'
 import { GlassTabHost, GlassPanelFactory } from 'uts.sdk.modules.hgLiquidGlass'
 import LiquidGlassView from 'com.example.liquidglass.LiquidGlassView'
 
-const GOLD = -1527622 // 0xFFE8C27A as signed 32-bit
+// 黄果香槟金 #E8C27A；此前 -1527622 算错，实际偏红
+const GOLD = -1518982 // 0xFFE8C27A as signed 32-bit
 
 let userCallback: LiquidTabSelect | null = null
 

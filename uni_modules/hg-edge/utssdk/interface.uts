@@ -47,3 +47,9 @@ export type BodyPointSize = () => number
  * 仅 Android 有实现（MediaPlayer）；用于全屏横竖判断。
  */
 export type ProbeVideoSize = (url: string, referer: string) => Promise<string>
+
+/**
+ * 系统 WebView 默认 User-Agent。
+ * uni-app x 的 getSystemInfoSync().ua 在 App 上就是 uni-app-x/x.xx，不能当本机 UA。
+ */
+export type GetSystemUserAgent = () => string

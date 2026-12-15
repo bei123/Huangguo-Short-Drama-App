@@ -5,7 +5,24 @@ import {
 	setHgBaseUrl,
 	normalizeBaseUrl
 } from './config.uts'
-import { clearEdgeSessions } from '@/uni_modules/hg-edge'
+import { clearEdgeSessions, getSystemUserAgent } from '@/uni_modules/hg-edge'
+
+/** 缓存系统 WebView UA；官方 getSystemInfoSync().ua 在 App 上是 uni-app-x/x.xx */
+let cachedSystemUA: string = ''
+
+function resolveRequestUA(): string {
+	if (cachedSystemUA.length > 0) {
+		return cachedSystemUA
+	}
+	try {
+		const ua = getSystemUserAgent()
+		if (ua != null && ua.length > 0) {
+			cachedSystemUA = ua as string
+			return cachedSystemUA
+		}
+	} catch (_) { }
+	return ''
+}
 
 const PROBE_PATH = '/api/site/config'
 const PROBE_TIMEOUT = 4500
@@ -292,13 +309,21 @@ function plainFetchGoHomeUrl(url: string): Promise<string[]> {
 			resolve([] as string[])
 			return
 		}
+		const headers: UTSJSONObject = {
+			'Accept': 'application/json',
+			'Referer': 'https://huangguoai.com/'
+		} as UTSJSONObject
+		// 中转 /routes（gallery + CF Worker）用本机 WebView UA，避免 uni-app-x/x.xx
+		if (url.toLowerCase().indexOf('/routes') >= 0) {
+			const ua = resolveRequestUA()
+			if (ua.length > 0) {
+				headers.set('User-Agent', ua)
+			}
+		}
 		uni.request({
 			url: url,
 			method: 'GET',
-			header: {
-				'Accept': 'application/json',
-				'Referer': 'https://huangguoai.com/'
-			} as UTSJSONObject,
+			header: headers,
 			timeout: GOHOME_FETCH_TIMEOUT,
 			success: (res) => {
 				const code = res.statusCode ?? 0

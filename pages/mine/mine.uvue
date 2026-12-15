@@ -73,13 +73,20 @@
 					<view class="menu-item" hover-class="menu-hover" @click="openLineSheet">
 						<view class="menu-line-meta">
 							<text class="menu-text">切换线路</text>
-							<text class="menu-sub">{{currentHost}}{{currentLatencyTip}}</text>
+							<view class="menu-sub-row">
+								<text class="menu-sub">{{currentHost}}</text>
+								<text v-if="currentLatencyMs >= 0" class="menu-sub-ms" :class="currentLatencyClass"> · {{currentLatencyMs}}ms</text>
+							</view>
 						</view>
 						<text class="menu-arrow">›</text>
 					</view>
 					<view class="menu-item" hover-class="menu-hover" @click="checkUpdate">
 						<text class="menu-text">检查更新</text>
-						<text class="menu-arrow">›</text>
+						<view class="menu-right">
+							<view v-if="hasUpdate" class="update-dot"></view>
+							<text class="menu-ver">{{appVersionLabel}}</text>
+							<text class="menu-arrow">›</text>
+						</view>
 					</view>
 					<view class="menu-item menu-item-last" hover-class="menu-hover" @click="goMore">
 						<text class="menu-text">关于与站点</text>
@@ -155,7 +162,7 @@
 		switchToEndpoint
 	} from '../../common/http/endpoint-probe.uts'
 	import { EASE_DRAWER, EASE_OUT, DUR_SHEET_IN, DUR_SHEET_OUT, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
-	import { checkAppUpdate } from '../../common/app/update.uts'
+	import { checkAppUpdate, getDisplayAppVersionLabel, hasAppUpdate, onAppUpdateFlagChange } from '../../common/app/update.uts'
 
 	refreshLayout()
 	const pagePadStyle = ref(pagePadBottomStyle(16, 16))
@@ -171,6 +178,22 @@
 	const userFollow = ref(0)
 	const userHistory = ref(0)
 	const unread = ref(0)
+	const appVersionLabel = ref('')
+	const hasUpdate = ref(false)
+
+	function refreshAppVersion() {
+		appVersionLabel.value = getDisplayAppVersionLabel()
+	}
+
+	function syncUpdateFlag() {
+		hasUpdate.value = hasAppUpdate()
+	}
+
+	refreshAppVersion()
+	syncUpdateFlag()
+	onAppUpdateFlagChange(() => {
+		syncUpdateFlag()
+	})
 
 	const lines = ref<EndpointLatency[]>([] as EndpointLatency[])
 	const lineMeasuring = ref(false)
@@ -215,15 +238,29 @@
 		sheetListPadStyle.value = 'padding-bottom:' + (sheetSafeBot.value + 8) + 'px'
 	}
 
-	const currentLatencyTip = computed((): string => {
+	const currentLatencyMs = computed((): number => {
 		const cur = getHgBaseUrl()
 		for (let i = 0; i < lines.value.length; i++) {
 			const it = lines.value[i]
 			if (it.url == cur && it.ok) {
-				return ' · ' + it.ms + 'ms'
+				return it.ms
 			}
 		}
-		return ''
+		return -1
+	})
+
+	const currentLatencyClass = computed((): string => {
+		const ms = currentLatencyMs.value
+		if (ms < 0) {
+			return ''
+		}
+		if (ms <= 300) {
+			return 'line-ms-good'
+		}
+		if (ms <= 800) {
+			return 'line-ms-mid'
+		}
+		return 'line-ms-slow'
 	})
 
 	function noop() { }
@@ -426,6 +463,7 @@
 		if (isLoggedIn()) {
 			return true
 		}
+		uni.showToast({ title: '请先登录', icon: 'none' })
 		uni.navigateTo({ url: '/pages/login/login' })
 		return false
 	}
@@ -494,6 +532,8 @@
 		syncLayoutStyles()
 		refresh()
 		syncLinesFromCache()
+		refreshAppVersion()
+		syncUpdateFlag()
 		try {
 			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/mine/mine')
@@ -600,10 +640,19 @@
 	.menu-line-meta {
 		flex: 1;
 	}
-	.menu-sub {
+	.menu-sub-row {
 		margin-top: 4px;
+		flex-direction: row;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.menu-sub {
 		color: #8A8E96;
 		font-size: 11px;
+	}
+	.menu-sub-ms {
+		font-size: 11px;
+		font-weight: bold;
 	}
 	.sheet-mask {
 		position: absolute;
@@ -705,13 +754,13 @@
 		font-weight: bold;
 	}
 	.line-ms-good {
-		color: #7AC8A0;
+		color: #5FCB9A;
 	}
 	.line-ms-mid {
-		color: #E8C27A;
+		color: #E8A05A;
 	}
 	.line-ms-slow {
-		color: #C89A7A;
+		color: #E07070;
 	}
 	.line-ms-bad {
 		color: #E07070;
@@ -752,6 +801,18 @@
 	.menu-right {
 		flex-direction: row;
 		align-items: center;
+	}
+	.menu-ver {
+		color: #6F737A;
+		font-size: 13px;
+		margin-right: 8px;
+	}
+	.update-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 4px;
+		background-color: #E05555;
+		margin-right: 8px;
 	}
 	.badge {
 		color: #1A1208;

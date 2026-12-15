@@ -23,6 +23,15 @@
 		<!-- #endif -->
 			<view class="body-inner" :style="bodyPadStyle">
 				<template v-if="!searched">
+					<template v-if="recentWords.length > 0">
+						<view class="group-head">
+							<text class="group-title group-title-inline">最近搜索</text>
+							<text class="group-clear" @click="clearRecent">清除</text>
+						</view>
+						<view class="hot-wrap">
+							<text v-for="(w, i) in recentWords" :key="'r' + i" class="hot-chip" @click="searchWord(w)">{{w}}</text>
+						</view>
+					</template>
 					<text class="group-title">热搜</text>
 					<view class="hot-wrap">
 						<text v-for="(w, i) in hotWords" :key="i" class="hot-chip hot-chip-accent" @click="searchWord(w)">{{w}}</text>
@@ -98,9 +107,13 @@
 		bodyPadStyle.value = pagePadBottomStyle(4, 16)
 	}
 
+	const RECENT_KEY = 'hg_search_recent'
+	const RECENT_MAX = 8
+
 	const keyword = ref('')
 	const hotWords = ref<string[]>([] as string[])
 	const hotTags = ref<TagHot[]>([] as TagHot[])
+	const recentWords = ref<string[]>([] as string[])
 	const suggestWords = ref<string[]>([] as string[])
 	const suggestVideos = ref<VideoCard[]>([] as VideoCard[])
 	const items = ref<VideoCard[]>([] as VideoCard[])
@@ -111,6 +124,53 @@
 	const page = ref(1)
 	const pages = ref(1)
 	const suggestSeq = ref(0)
+
+	function loadRecent(): void {
+		try {
+			const raw = uni.getStorageSync(RECENT_KEY) as string | null
+			if (raw == null || raw.length == 0) {
+				recentWords.value = [] as string[]
+				return
+			}
+			const parts = raw.split('\n')
+			const out: string[] = [] as string[]
+			for (let i = 0; i < parts.length && out.length < RECENT_MAX; i++) {
+				const w = parts[i].trim()
+				if (w.length > 0) {
+					out.push(w)
+				}
+			}
+			recentWords.value = out
+		} catch (_) {
+			recentWords.value = [] as string[]
+		}
+	}
+
+	function saveRecent(q: string): void {
+		const word = q.trim()
+		if (word.length == 0) {
+			return
+		}
+		const next: string[] = [] as string[]
+		next.push(word)
+		for (let i = 0; i < recentWords.value.length; i++) {
+			const w = recentWords.value[i]
+			if (w != word && next.length < RECENT_MAX) {
+				next.push(w)
+			}
+		}
+		recentWords.value = next
+		try {
+			uni.setStorageSync(RECENT_KEY, next.join('\n'))
+		} catch (_) { }
+	}
+
+	function clearRecent(): void {
+		recentWords.value = [] as string[]
+		try {
+			uni.removeStorageSync(RECENT_KEY)
+		} catch (_) { }
+	}
 
 	const hasMore = computed((): boolean => {
 		return page.value < pages.value
@@ -170,6 +230,7 @@
 			uni.showToast({ title: '请输入关键词', icon: 'none' })
 			return
 		}
+		saveRecent(q)
 		searched.value = true
 		loading.value = true
 		errorText.value = ''
@@ -211,6 +272,7 @@
 	}
 
 	onLoad(() => {
+		loadRecent()
 		fetchHotWords().then((list) => {
 			hotWords.value = list
 		}).catch((e) => {
@@ -272,12 +334,27 @@
 	}
 	.body { flex: 1; }
 	.body-inner { padding: 4px 16px 20px 16px; }
+	.group-head {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 14px;
+		margin-bottom: 12px;
+	}
 	.group-title {
 		color: #F2F3F5;
 		font-size: 16px;
 		font-weight: bold;
 		margin-bottom: 12px;
 		margin-top: 14px;
+	}
+	.group-title-inline {
+		margin-top: 0;
+		margin-bottom: 0;
+	}
+	.group-clear {
+		color: #8A8E96;
+		font-size: 12px;
 	}
 	.group-title-sub {
 		color: #8A8E96;

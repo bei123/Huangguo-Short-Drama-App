@@ -1,6 +1,7 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize } from '../interface.uts'
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent } from '../interface.uts'
 import { DxCrypto, VideoOrient } from 'uts.sdk.modules.hgEdge'
 import { UTSAndroid } from 'io.dcloud.uts'
+import WebSettings from 'android.webkit.WebSettings'
 
 const API_BASE_KEY = 'hg_api_base'
 const DEFAULT_BASE = 'https://huangguoai.com'
@@ -462,6 +463,22 @@ export const bodyPointSize: BodyPointSize = function (): number {
 		console.log('[hg-edge] bodyPointSize/fontScale ' + e)
 	}
 	return 17
+}
+
+/** 系统 WebView 默认 UA（非 uni-app-x/x.xx） */
+export const getSystemUserAgent: GetSystemUserAgent = function (): string {
+	try {
+		const ctx = UTSAndroid.getAppContext()
+		if (ctx != null) {
+			const ua = WebSettings.getDefaultUserAgent(ctx)
+			if (ua != null && ua.length > 0) {
+				return ua as string
+			}
+		}
+	} catch (e) {
+		console.log('[hg-edge] getSystemUserAgent ' + e)
+	}
+	return ''
 }
 
 /** 后台探测宽高，返回 "1920x1080" 或 "" */

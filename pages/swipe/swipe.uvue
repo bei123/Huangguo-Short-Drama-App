@@ -5,9 +5,15 @@
 			<text class="state-text">{{bootError}}</text>
 			<text class="state-action">点击重试</text>
 		</view>
-		<view v-else-if="items.length == 0" class="state">
+		<view v-else-if="items.length == 0" class="state" :class="booting ? 'state-boot' : ''">
+			<view v-if="booting" class="boot-skel">
+				<view class="boot-skel-bar boot-skel-bar-lg"></view>
+				<view class="boot-skel-bar boot-skel-bar-md"></view>
+				<view class="boot-skel-bar boot-skel-bar-sm"></view>
+			</view>
 			<text class="state-mark">刷</text>
 			<text class="state-text">{{booting ? '正在准备推荐…' : '暂无内容'}}</text>
+			<text v-if="booting" class="state-sub">先展示封面，稍候开播</text>
 		</view>
 
 		<swiper
@@ -23,8 +29,9 @@
 		>
 			<swiper-item v-for="(item, idx) in items" :key="item.id + '_' + item.ep">
 				<view class="slide" :style="fullStyle">
-					<!-- 封面只解当前±1，远处不抢解密队列 -->
+					<!-- 封面只解当前±1；底层垫色避免纯黑闪屏 -->
 					<view class="cover-layer">
+						<view class="cover-fallback"></view>
 						<hg-cover
 							v-if="shouldShowCover(idx)"
 							:src="item.cover"
@@ -84,9 +91,9 @@
 						<text class="pause-icon">▶</text>
 					</view>
 
-					<!-- 加载 / 错误 -->
+					<!-- 加载 / 错误：半透明胶囊，不挡封面 -->
 					<view v-if="idx == current && (item.playLoading || item.playError.length > 0)" class="center-tip">
-						<text class="center-tip-text">{{item.playLoading ? '加载中…' : item.playError}}</text>
+						<text class="center-tip-text">{{item.playLoading ? '即将开播…' : item.playError}}</text>
 						<text v-if="item.playError.length > 0" class="center-tip-sub" @click.stop="retryPlay(idx)">点此重试</text>
 					</view>
 
@@ -244,6 +251,7 @@
 	import { CommentItem } from '../../common/models/extra.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
+	import { takeFeedRecommendPrefetch } from '../../common/playback/feed-prefetch.uts'
 	import { installLiquidTabBar, syncLiquidTabIndex, uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import {
@@ -1799,7 +1807,9 @@
 	async function fetchRandomFeed(): Promise<{ list: SwipeItem[], start: number }> {
 		// 冷启动不知道总页数：先探第 1 页拿 pages，再随机跳页（与旧逻辑一致）
 		if (cachedFeedPages <= 1) {
-			const probe = await fetchFeedRecommend(1)
+			// 优先吃启动预取，避免再打一枪 /api/feed/recommend?page=1
+			const pref = await takeFeedRecommendPrefetch()
+			const probe = pref != null ? pref! : await fetchFeedRecommend(1)
 			if (probe.pages > 0) {
 				cachedFeedPages = probe.pages
 				pages.value = probe.pages
@@ -2029,6 +2039,15 @@
 		bottom: 0;
 	}
 
+	.cover-fallback {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		background-color: #1A1820;
+	}
+
 	.player {
 		position: absolute;
 		left: 0;
@@ -2100,18 +2119,25 @@
 		right: 24px;
 		top: 42%;
 		align-items: center;
+		z-index: 20;
 	}
 
 	.center-tip-text {
 		color: #F2F3F5;
-		font-size: 14px;
+		font-size: 13px;
 		text-align: center;
+		background-color: rgba(0, 0, 0, 0.55);
+		padding: 10px 16px;
+		border-radius: 20px;
 	}
 
 	.center-tip-sub {
-		margin-top: 10px;
+		margin-top: 12px;
 		color: #E8C27A;
 		font-size: 13px;
+		background-color: rgba(0, 0, 0, 0.4);
+		padding: 8px 14px;
+		border-radius: 16px;
 	}
 
 	.hud-info {
@@ -2521,6 +2547,36 @@
 		padding: 24px;
 	}
 
+	.state-boot {
+		background-color: #1A1820;
+	}
+
+	.boot-skel {
+		width: 180px;
+		align-items: center;
+		margin-bottom: 28px;
+	}
+
+	.boot-skel-bar {
+		height: 10px;
+		border-radius: 6px;
+		background-color: #2A2E38;
+		margin-bottom: 10px;
+	}
+
+	.boot-skel-bar-lg {
+		width: 160px;
+	}
+
+	.boot-skel-bar-md {
+		width: 120px;
+	}
+
+	.boot-skel-bar-sm {
+		width: 88px;
+		margin-bottom: 0;
+	}
+
 	.state-mark {
 		width: 56px;
 		height: 56px;
@@ -2537,6 +2593,13 @@
 	.state-text {
 		color: #8A8E96;
 		font-size: 14px;
+		text-align: center;
+	}
+
+	.state-sub {
+		margin-top: 8px;
+		color: #6F737A;
+		font-size: 12px;
 		text-align: center;
 	}
 

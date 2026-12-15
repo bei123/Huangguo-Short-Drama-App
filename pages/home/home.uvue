@@ -93,8 +93,14 @@
 						</view>
 					</view>
 
-					<scroll-view v-if="banners.length > 0" class="banner-row" direction="horizontal" :show-scrollbar="false">
-						<view v-for="(b, i) in banners" :key="'bn-' + b.id + '-' + i" class="banner-item" @click="openVideo(b.videoId)">
+					<scroll-view v-if="banners.length > 0" class="banner-row" direction="horizontal" :show-scrollbar="false" :style="bannerRowStyle">
+						<view
+							v-for="(b, i) in banners"
+							:key="'bn-' + b.id + '-' + i"
+							class="banner-item"
+							:style="bannerItemStyle"
+							@click="openVideo(b.videoId)"
+						>
 							<hg-cover :src="b.image" :width="bannerW" :height="bannerH" :radius="14"></hg-cover>
 							<view v-if="b.title.length > 0" class="banner-mask">
 								<text class="banner-title" max-lines="1">{{b.title}}</text>
@@ -215,24 +221,44 @@
 
 	refreshLayout()
 	const winW = ref(getWindowWidth())
-	const bannerW = ref(winW.value - 32)
+	const bannerW = ref(Math.max(200, winW.value - 32))
 	// Banner 实测 1920×640（3:1）；用 0.5 会裁掉左右（任意门标题在左侧）
 	const bannerH = ref(Math.floor(bannerW.value / 3))
+	const bannerRowStyle = ref('height:' + bannerH.value + 'px;')
+	const bannerItemStyle = ref('width:' + bannerW.value + 'px;height:' + bannerH.value + 'px;')
 	const bottomGapStyle = ref('height:' + getTabBottomGap() + 'px')
 	const statusSpacerStyle = ref('height:' + getStatusBarHeight() + 'px')
 	const brandFontStyle = ref(fontStyle(28))
 	const sectionFontStyle = ref(fontStyle(17))
+	let layoutRetryTimer: number = 0
 
 	function syncLayoutStyles() {
 		refreshLayout()
 		refreshTypeScale()
-		winW.value = getWindowWidth()
-		bannerW.value = winW.value - 32
+		let w = getWindowWidth()
+		// 冷启动偶发 windowWidth=0，避免 Banner 算出异常高度后撑成竖图
+		if (w < 120) {
+			w = 360
+		}
+		winW.value = w
+		bannerW.value = w - 32
 		bannerH.value = Math.floor(bannerW.value / 3)
+		bannerRowStyle.value = 'height:' + bannerH.value + 'px;'
+		bannerItemStyle.value = 'width:' + bannerW.value + 'px;height:' + bannerH.value + 'px;'
 		bottomGapStyle.value = 'height:' + getTabBottomGap() + 'px'
 		statusSpacerStyle.value = 'height:' + getStatusBarHeight() + 'px'
 		brandFontStyle.value = fontStyle(28)
 		sectionFontStyle.value = fontStyle(17)
+		// 窗口度量若仍不可靠，短延迟再校一次（切 Tab 回来就正常就是这个时机）
+		if (getWindowWidth() < 120) {
+			if (layoutRetryTimer != 0) {
+				clearTimeout(layoutRetryTimer)
+			}
+			layoutRetryTimer = setTimeout(() => {
+				layoutRetryTimer = 0
+				syncLayoutStyles()
+			}, 280)
+		}
 	}
 
 	function syncTypeStyles() {
@@ -541,6 +567,11 @@
 			banners.value = filled
 			fillBannerTitlesRemote(filled)
 			loading.value = false
+			// 数据落地后再锁一次 Banner 尺寸，避免冷启动首帧竖撑
+			syncLayoutStyles()
+			setTimeout(() => {
+				syncLayoutStyles()
+			}, 320)
 			// 精选+热播共用一次首页 HTML；原创并行
 			fetchHomeSsrRows().then((rows) => {
 				if (rows.featured.length > 0) {
@@ -771,6 +802,7 @@
 	.banner-row {
 		flex-direction: row;
 		margin-bottom: 8px;
+		overflow: hidden;
 	}
 
 	.banner-item {
@@ -778,6 +810,7 @@
 		position: relative;
 		overflow: hidden;
 		border-radius: 14px;
+		flex-shrink: 0;
 	}
 
 	.banner-mask {

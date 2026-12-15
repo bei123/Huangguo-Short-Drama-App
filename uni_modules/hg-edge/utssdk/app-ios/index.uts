@@ -1,6 +1,7 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize } from '../interface.uts';
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent } from '../interface.uts';
 import { DxCrypto } from 'DxCrypto';
 import { FontMetrics } from 'FontMetrics';
+import { SystemUA } from 'SystemUA';
 const API_BASE_KEY = 'hg_api_base';
 const DEFAULT_BASE = 'https://huangguoai.com';
 const VISITOR_KEY = 'hg_visitor_id';
@@ -359,4 +360,16 @@ export const bodyPointSize: BodyPointSize = function (): number {
 };
 export const probeVideoSize: ProbeVideoSize = function (_url: string, _referer: string): Promise<string> {
     return Promise.resolve('');
+};
+export const getSystemUserAgent: GetSystemUserAgent = function (): string {
+    try {
+        const ua = SystemUA.defaultUserAgent();
+        if (ua != null && ua.length > 0) {
+            return ua as string;
+        }
+    }
+    catch (e) {
+        console.log('[hg-edge] getSystemUserAgent ' + e);
+    }
+    return '';
 };

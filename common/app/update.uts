@@ -1,11 +1,64 @@
 const RELEASE_API = 'https://api.github.com/repos/bei123/Huangguo-Short-Drama-App/releases/latest'
+const DOWNLOAD_UA = 'HuangguoAndroid'
 
 let busy = false
+let downloading = false
+let updateAvailable = false
+type UpdateFlagFn = () => void
+const updateFlagListeners: UpdateFlagFn[] = [] as UpdateFlagFn[]
+
+/** 是否有可安装的新版本（供「我的」红点） */
+export function hasAppUpdate(): boolean {
+	return updateAvailable
+}
+
+export function onAppUpdateFlagChange(fn: UpdateFlagFn): void {
+	updateFlagListeners.push(fn)
+}
+
+/**
+ * 展示用版本名：优先资源包 appWgtVersion（manifest），
+ * 基座调试时 appVersion 常是壳版本或空。
+ */
+export function getDisplayAppVersion(): string {
+	const info = uni.getAppBaseInfo()
+	const wgt = (info.appWgtVersion ?? '').trim()
+	if (wgt.length > 0) {
+		return wgt
+	}
+	const name = (info.appVersion ?? '').trim()
+	if (name.length > 0) {
+		return name
+	}
+	return ''
+}
+
+/** 「我的」页右侧文案，如 v1.0.16 */
+export function getDisplayAppVersionLabel(): string {
+	const name = getDisplayAppVersion()
+	if (name.length == 0) {
+		return ''
+	}
+	if (name.indexOf('v') == 0 || name.indexOf('V') == 0) {
+		return name
+	}
+	return 'v' + name
+}
+
+function setUpdateAvailable(v: boolean) {
+	if (updateAvailable == v) {
+		return
+	}
+	updateAvailable = v
+	for (let i = 0; i < updateFlagListeners.length; i++) {
+		updateFlagListeners[i]()
+	}
+}
 
 /** manual 为 true 时，已是最新或检查失败会提示 */
 export function checkAppUpdate(manual: boolean) {
 	// #ifdef APP-ANDROID
-	if (busy) {
+	if (busy || downloading) {
 		return
 	}
 	busy = true
@@ -14,7 +67,7 @@ export function checkAppUpdate(manual: boolean) {
 		method: 'GET',
 		header: {
 			'Accept': 'application/vnd.github+json',
-			'User-Agent': 'HuangguoAndroid'
+			'User-Agent': DOWNLOAD_UA
 		} as UTSJSONObject,
 		timeout: 12000,
 		success: (res) => {
@@ -55,7 +108,8 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 	const body = obj.getString('body') ?? ''
 	const remoteCode = codeFromBody(body)
 	const info = uni.getAppBaseInfo()
-	const localName = info.appVersion ?? ''
+	// 比对优先原生包 versionCode；名称用展示版本（wgt / appVersion）
+	const localName = getDisplayAppVersion()
 	const localCodeRaw = parseInt(info.appVersionCode ?? '0')
 	const localCode = isNaN(localCodeRaw) ? 0 : localCodeRaw
 	let newer = false
@@ -65,6 +119,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		newer = cmpVer(localName, tag) > 0
 	}
 	if (!newer) {
+		setUpdateAvailable(false)
 		finishCheck(manual, '已是最新版本')
 		return
 	}
@@ -73,6 +128,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		finishCheck(manual, '没有对应安装包')
 		return
 	}
+	setUpdateAvailable(true)
 	const label = tag.length > 0 ? tag : '新版本'
 	uni.showModal({
 		title: '更新公告 ' + label,
@@ -82,7 +138,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		success: (res) => {
 			busy = false
 			if (res.confirm) {
-				downloadAndInstall(url)
+				startDownload(url)
 			}
 		},
 		fail: (_) => {
@@ -91,53 +147,30 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 	})
 }
 
-function downloadAndInstall(url: string) {
-	uni.showLoading({ title: '检查连接', mask: true })
-	probeDownload(url).then((ok: boolean) => {
-		uni.hideLoading()
-		if (!ok) {
-			uni.showModal({
-				title: '无法连接',
-				content: '连不上 GitHub，请挂代理后再下载。',
-				showCancel: false,
-				confirmText: '知道了'
-			})
-			return
-		}
-		startDownload(url)
-	})
-}
-
-function probeDownload(url: string): Promise<boolean> {
-	return new Promise<boolean>((resolve) => {
-		uni.request({
-			url: url,
-			method: 'HEAD',
-			timeout: 8000,
-			header: {
-				'User-Agent': 'HuangguoAndroid',
-				'Accept': '*/*'
-			} as UTSJSONObject,
-			success: (res) => {
-				const code = res.statusCode ?? 0
-				resolve(code > 0)
-			},
-			fail: (_) => {
-				resolve(false)
-			}
-		})
-	})
-}
-
+/**
+ * 直接下载：GitHub 资源是 302，HEAD 探测在运行时不可靠，去掉预检。
+ * 下载带 UA，进度写到 loading。
+ */
 function startDownload(url: string) {
-	uni.showLoading({ title: '正在下载', mask: true })
-	uni.downloadFile({
+	if (downloading) {
+		return
+	}
+	downloading = true
+	let lastPct = -1
+	uni.showLoading({ title: '下载 0%', mask: true })
+	const task = uni.downloadFile({
 		url: url,
 		timeout: 180000,
+		header: {
+			'User-Agent': DOWNLOAD_UA,
+			'Accept': '*/*'
+		} as UTSJSONObject,
 		success: (res) => {
 			uni.hideLoading()
+			downloading = false
 			const code = res.statusCode ?? 0
 			const path = res.tempFilePath ?? ''
+			// 跟随 302 后常见 200；部分环境 code 可能为 0
 			if ((code != 0 && (code < 200 || code >= 300)) || path.length == 0) {
 				uni.showToast({ title: '下载失败', icon: 'none' })
 				return
@@ -152,18 +185,34 @@ function startDownload(url: string) {
 		},
 		fail: (err) => {
 			uni.hideLoading()
+			downloading = false
 			console.log('[update] download ' + (err.errMsg ?? ''))
 			uni.showToast({ title: '下载失败，请挂代理后再试', icon: 'none' })
 		}
 	})
+	if (task != null) {
+		task.onProgressUpdate((r) => {
+			const p = Math.floor(r.progress)
+			if (p <= lastPct) {
+				return
+			}
+			lastPct = p
+			uni.showLoading({ title: '下载 ' + p + '%', mask: true })
+		})
+	}
 }
 
 function apkAssetName(): string {
-	const abi = uni.getDeviceInfo().deviceAbi ?? ''
-	if (abi.indexOf('64') >= 0) {
+	const info = uni.getDeviceInfo()
+	const abi = ((info.deviceAbi ?? '') + ' ' + (info.abi ?? '')).toLowerCase()
+	if (abi.indexOf('arm64') >= 0 || abi.indexOf('x86_64') >= 0 || abi.indexOf('64') >= 0) {
 		return 'HGV8a.apk'
 	}
-	return 'HGV7a.apk'
+	if (abi.indexOf('armeabi') >= 0 || abi.indexOf('x86') >= 0) {
+		return 'HGV7a.apk'
+	}
+	// 拿不到 ABI：近些年机默认 64 位包
+	return 'HGV8a.apk'
 }
 
 function assetUrl(obj: UTSJSONObject, name: string): string {
@@ -213,7 +262,8 @@ function announceBody(body: string): string {
 		}
 		const head = headingText(raw)
 		if (head.length > 0) {
-			if (head == '选哪个装？' || head == '选哪个装') {
+			// 「说明 / 选哪个装」是安装指引，不进更新公告
+			if (head == '选哪个装？' || head == '选哪个装' || head == '说明') {
 				break
 			}
 			continue
@@ -226,6 +276,9 @@ function announceBody(body: string): string {
 		}
 		line = stripToken(stripToken(line, '**'), '`')
 		if (line.indexOf('版本号：') == 0 || line.indexOf('版本号:') == 0 || line.length == 0) {
+			continue
+		}
+		if (line.indexOf('HGV8a') >= 0 || line.indexOf('HGV7a') >= 0) {
 			continue
 		}
 		if (out.length > 0) {

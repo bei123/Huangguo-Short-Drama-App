@@ -1,0 +1,78 @@
+import { fetchFeedRecommend } from '../api/content.uts'
+import { ensureEndpointReady } from '../http/endpoint-probe.uts'
+import { PageResult, VideoCard } from '../models/video.uts'
+
+/** 冷启动预取刷剧推荐页，进 Tab 时可直接吃掉，少等一轮网络 */
+const PREFETCH_TTL_MS = 90 * 1000
+
+let cached: PageResult<VideoCard> | null = null
+let cachedAt = 0
+let inflight: Promise<PageResult<VideoCard>> | null = null
+
+function emptyPage(): PageResult<VideoCard> {
+	return { items: [] as VideoCard[], page: 1, pages: 1, total: 0 } as PageResult<VideoCard>
+}
+
+function isFresh(): boolean {
+	return cached != null && (Date.now() - cachedAt) < PREFETCH_TTL_MS
+}
+
+async function runWarm(): Promise<PageResult<VideoCard>> {
+	try {
+		await ensureEndpointReady()
+		const res = await fetchFeedRecommend(1)
+		if (res.items.length > 0 || res.pages > 0) {
+			cached = res
+			cachedAt = Date.now()
+		}
+		return res
+	} catch (e) {
+		console.log('[feed-prefetch] warm fail ' + e)
+		return emptyPage()
+	}
+}
+
+/**
+ * App 启动后调用；等线路就绪再拉第 1 页，失败静默忽略。
+ */
+export function warmFeedRecommend(): void {
+	if (isFresh() || inflight != null) {
+		return
+	}
+	const p = runWarm()
+	inflight = p
+	p.then((_: PageResult<VideoCard>) => {
+		if (inflight == p) {
+			inflight = null
+		}
+	}).catch((_: any) => {
+		if (inflight == p) {
+			inflight = null
+		}
+	})
+}
+
+/**
+ * 刷剧首屏消费预取；命中后清空，避免反复用同一批。
+ * 若预取仍在飞，等它完成再决定。
+ */
+export async function takeFeedRecommendPrefetch(): Promise<PageResult<VideoCard> | null> {
+	if (isFresh()) {
+		const hit = cached
+		cached = null
+		cachedAt = 0
+		return hit
+	}
+	if (inflight == null) {
+		return null
+	}
+	try {
+		const res = await inflight
+		if (res.items.length > 0 || res.pages > 0) {
+			cached = null
+			cachedAt = 0
+			return res
+		}
+	} catch (_) { }
+	return null
+}

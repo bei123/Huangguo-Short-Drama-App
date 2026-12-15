@@ -10,7 +10,8 @@ import {
 	RandomHex32,
 	ClearEdgeSessions,
 	BodyPointSize,
-	ProbeVideoSize
+	ProbeVideoSize,
+	GetSystemUserAgent
 } from './interface.uts'
 
 export type {
@@ -21,7 +22,8 @@ export type {
 	RandomHex32,
 	ClearEdgeSessions,
 	BodyPointSize,
-	ProbeVideoSize
+	ProbeVideoSize,
+	GetSystemUserAgent
 } from './interface.uts'
 
 function notSupported(name: string): Error {
@@ -68,4 +70,8 @@ export const bodyPointSize: BodyPointSize = function (): number {
 
 export const probeVideoSize: ProbeVideoSize = function (_url: string, _referer: string): Promise<string> {
 	return Promise.resolve('')
+}
+
+export const getSystemUserAgent: GetSystemUserAgent = function (): string {
+	return ''
 }

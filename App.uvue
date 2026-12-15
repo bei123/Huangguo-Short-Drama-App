@@ -5,6 +5,7 @@
 	import { selectFastestEndpoint } from './common/http/endpoint-probe.uts'
 	import { refreshCoverHosts } from './common/crypto/image.uts'
 	import { checkAppUpdate } from './common/app/update.uts'
+	import { warmFeedRecommend } from './common/playback/feed-prefetch.uts'
 	// #ifdef APP-ANDROID || APP-HARMONY
 	let firstBackTime = 0
 	// #endif
@@ -15,32 +16,44 @@
 		refreshTypeScale()
 		// 启动即探测线路，首页/刷短剧可更早放行
 		selectFastestEndpoint()
+		// 线路就绪后预取刷剧首屏，进 Tab 少等一轮
+		warmFeedRecommend()
 		// 图床跟站点 /api/site/config → webp，强制刷新一次
 		refreshCoverHosts(true)
 		setTimeout(() => {
 			checkAppUpdate(false)
 		}, 1600)
 		// 各 tab 页 onShow 也会 install；此处再补一次，确保 UTS 回调挂上
+		// 冷启动 WindowInsets 较晚：多补一两次，纠正底栏悬浮过高
 		// #ifdef APP-IOS
 		const delay = 600
 		// #endif
 		// #ifndef APP-IOS
 		const delay = 400
 		// #endif
-		setTimeout(() => {
+		const mountTab = () => {
 			try {
+				refreshLayout()
 				installLiquidTabBar()
 			} catch (e) {
 				console.log('[liquid-tab] install fail ' + e)
 			}
-		}, delay)
+		}
+		setTimeout(mountTab, delay)
+		setTimeout(mountTab, delay + 500)
+		setTimeout(mountTab, delay + 1200)
 	})
 
 	onAppShow(() => {
 		console.log('[app] show')
-		// 分屏/旋转/改字号后回到前台：重算安全区与字号
+		// 分屏/旋转/改字号后回到前台：重算安全区与字号，并校正液态 Tab 底边距
 		refreshLayout()
 		refreshTypeScale()
+		setTimeout(() => {
+			try {
+				installLiquidTabBar()
+			} catch (_) { }
+		}, 80)
 	})
 
 	onAppHide(() => {

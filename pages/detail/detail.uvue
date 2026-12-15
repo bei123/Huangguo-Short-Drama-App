@@ -263,6 +263,22 @@
 									>{{ep.locked ? ('锁' + ep.epNum) : ('' + ep.epNum)}}</text>
 								</view>
 							</view>
+							<text v-if="detail!.episodes.length <= 1" class="ep-single-tip">本片仅 1 集，相关推荐见下方</text>
+						</view>
+						<view v-if="detail!.episodes.length <= 1 && related.length > 0" class="block">
+							<text class="block-title">相关推荐</text>
+							<scroll-view class="rel-row" direction="horizontal" :show-scrollbar="false">
+								<hg-video-card
+									v-for="item in related"
+									:key="item.id"
+									:id="item.id"
+									:title="item.title"
+									:cover="item.cover"
+									:score="item.score"
+									:badge="item.badge"
+									:sub="item.episodeCount + '集'"
+								></hg-video-card>
+							</scroll-view>
 						</view>
 						<view class="bottom-space"></view>
 					</template>
@@ -651,7 +667,13 @@
 				loadComments(true)
 			}
 			if (d.episodes.length == 0) {
+				playTip.value = '暂无可播剧集'
 				return
+			}
+			// 单集（或极少集）默认看简介+相关，避免选集区大片留白
+			if (d.episodes.length <= 1) {
+				bodyTab.value = 0
+				syncDetailLayout()
 			}
 			let startEp = d.episodes[0].epNum
 			if (preferEp.value > 0) {
@@ -2180,6 +2202,11 @@
 		justify-content: space-between;
 		margin-top: 8px;
 		margin-bottom: 12px;
+	}
+	.ep-single-tip {
+		margin-top: 14px;
+		color: #6F737A;
+		font-size: 12px;
 	}
 	.block-title {
 		color: #F2F3F5; font-size: 16px; font-weight: bold;
