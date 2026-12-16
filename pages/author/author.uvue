@@ -189,10 +189,10 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 14px 10px 24px 10px; }
 	.state-box { padding-top: 80px; align-items: center; }
-	.state-text { color: #9aa0aa; font-size: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.head { flex-direction: row; align-items: center; padding: 0 4px 12px 4px; }
 	.avatar {
 		width: 52px; height: 52px; border-radius: 26px;
@@ -200,30 +200,30 @@
 	}
 	.avatar-text { color: #fff; font-size: 20px; font-weight: bold; }
 	.head-meta { flex: 1; margin-left: 12px; }
-	.name { color: #f5f5f5; font-size: 18px; font-weight: bold; }
-	.sign { margin-top: 4px; color: #8a8e96; font-size: 12px; }
+	.name { color: var(--hg-text); font-size: 18px; font-weight: bold; }
+	.sign { margin-top: 4px; color: var(--hg-text-3); font-size: 12px; }
 	.follow-btn {
-		color: #1a1a1a; background-color: #c4a36a; font-size: 13px;
+		color: var(--hg-on-gold); background-color: var(--hg-gold-dim); font-size: 13px;
 		padding: 6px 12px; border-radius: 14px;
 	}
 	.stats { flex-direction: row; flex-wrap: wrap; margin-bottom: 10px; padding-left: 4px; }
-	.stat { color: #b0b4bc; font-size: 12px; margin-right: 14px; margin-bottom: 4px; }
+	.stat { color: var(--hg-text-2); font-size: 12px; margin-right: 14px; margin-bottom: 4px; }
 	.tabs { flex-direction: row; margin: 4px 4px 12px 4px; }
-	.tab { color: #8a8e96; font-size: 14px; margin-right: 18px; padding-bottom: 6px; }
+	.tab { color: var(--hg-text-3); font-size: 14px; margin-right: 18px; padding-bottom: 6px; }
 	.tab-on {
-		color: #e8c27a; font-weight: bold;
-		border-bottom-width: 2px; border-bottom-color: #e8c27a; border-bottom-style: solid;
+		color: var(--hg-gold); font-weight: bold;
+		border-bottom-width: 2px; border-bottom-color: var(--hg-gold); border-bottom-style: solid;
 	}
 	.grid { flex-direction: row; flex-wrap: wrap; }
 	.grid-card { width: 33%; align-items: center; margin-bottom: 12px; }
 	.post-row {
-		flex-direction: row; background-color: #1c1f27; border-radius: 8px;
+		flex-direction: row; background-color: var(--hg-surface); border-radius: 8px;
 		padding: 10px; margin-bottom: 10px; margin-left: 4px; margin-right: 4px;
 	}
 	.post-meta { flex: 1; margin-left: 10px; justify-content: center; }
-	.post-title { color: #f2f2f2; font-size: 14px; text-overflow: ellipsis; }
-	.post-sub { margin-top: 6px; color: #8a8e96; font-size: 11px; }
-	.empty { text-align: center; color: #6f737a; font-size: 13px; padding: 30px; }
+	.post-title { color: var(--hg-text); font-size: 14px; text-overflow: ellipsis; }
+	.post-sub { margin-top: 6px; color: var(--hg-text-3); font-size: 11px; }
+	.empty { text-align: center; color: var(--hg-text-4); font-size: 13px; padding: 30px; }
 
 	/* #ifdef APP-IOS */
 	.follow-btn {

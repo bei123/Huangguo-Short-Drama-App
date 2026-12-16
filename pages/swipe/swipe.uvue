@@ -229,7 +229,7 @@
 						type="text"
 						:value="commentDraft"
 						placeholder="说点什么…"
-						placeholder-style="color:#6F737A"
+						placeholder-style="color:var(--hg-text-4)"
 						confirm-type="send"
 						@input="onCommentInput"
 						@confirm="sendComment"
@@ -252,8 +252,9 @@
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { takeFeedRecommendPrefetch } from '../../common/playback/feed-prefetch.uts'
-	import { installLiquidTabBar, syncLiquidTabIndex, uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
-	import { getTabBottomGap, getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
+	import { colorMask } from '../../common/ui/theme.uts'
+	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import {
 		EASE_DRAWER, EASE_OUT,
 		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
@@ -278,23 +279,25 @@
 	refreshLayout()
 	const winW = ref(getWindowWidth())
 	const winH = ref(getWindowHeight())
-	const statusH = ref(getStatusBarHeight())
+	const statusH = ref(getSafeTop())
 	const fullStyle = ref('width:' + winW.value + 'px;height:' + winH.value + 'px')
 	const navStyle = ref('padding-top:' + statusH.value + 'px')
 	// 倍速提示贴在导航标题下方，避开画面中部
 	const speedBadgeStyle = ref('top:' + (statusH.value + 52) + 'px')
 	/** 默认细线占位矮，HUD 更贴底；拖动时视觉加厚但不抬 HUD */
 	const PROG_BLOCK_H = 28
+	/** 左下标题块预估高度，上滑提示需抬到其上方 */
+	const HUD_INFO_H = 76
 	const progWrapStyle = ref('bottom:' + getTabBottomGap() + 'px')
 	const hudActionsStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
 	const hudInfoStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
-	const hintStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H + 8) + 'px')
+	const hintStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H + HUD_INFO_H) + 'px')
 	const cmtSheetH = ref(Math.floor(winH.value * 0.62))
 	// 打开评论时会隐藏原生 Tab，面板贴底；仅留手势条安全距
 	let safeBot = Math.max(16, getSafeBottom())
 	const cmtSheetStyle = ref('height:' + cmtSheetH.value + 'px;margin-bottom:0px')
 	const cmtSheetLiveStyle = ref(cmtSheetStyle.value)
-	const cmtMaskLiveStyle = ref('opacity:0;background-color:rgba(0,0,0,0.55)')
+	const cmtMaskLiveStyle = ref('opacity:0;background-color:' + colorMask())
 	/** 跟手时 transition=0；开合/回弹用整数毫秒 */
 	let cmtTransMs = 0
 	let cmtMaskAlpha = 0.0
@@ -316,7 +319,7 @@
 		refreshLayout()
 		winW.value = getWindowWidth()
 		winH.value = getWindowHeight()
-		statusH.value = getStatusBarHeight()
+		statusH.value = getSafeTop()
 		fullStyle.value = 'width:' + winW.value + 'px;height:' + winH.value + 'px'
 		navStyle.value = 'padding-top:' + statusH.value + 'px'
 		speedBadgeStyle.value = 'top:' + (statusH.value + 52) + 'px'
@@ -324,7 +327,7 @@
 		progWrapStyle.value = 'bottom:' + gap + 'px'
 		hudActionsStyle.value = 'bottom:' + (gap + PROG_BLOCK_H) + 'px'
 		hudInfoStyle.value = 'bottom:' + (gap + PROG_BLOCK_H) + 'px'
-		hintStyle.value = 'bottom:' + (gap + PROG_BLOCK_H + 8) + 'px'
+		hintStyle.value = 'bottom:' + (gap + PROG_BLOCK_H + HUD_INFO_H) + 'px'
 		cmtSheetH.value = Math.floor(winH.value * 0.62)
 		safeBot = Math.max(16, getSafeBottom())
 		cmtSheetStyle.value = 'height:' + cmtSheetH.value + 'px;margin-bottom:0px'
@@ -384,7 +387,7 @@
 		}
 		cmtSheetLiveStyle.value = sheet
 		const maskEase = cmtTransMs > 0 ? EASE_OUT : 'linear'
-		cmtMaskLiveStyle.value = 'opacity:' + cmtMaskAlpha.toFixed(2) + ';background-color:rgba(0,0,0,0.55);transition-property:opacity;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + maskEase + ';'
+		cmtMaskLiveStyle.value = 'opacity:' + cmtMaskAlpha.toFixed(2) + ';background-color:' + colorMask() + ';transition-property:opacity;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + maskEase + ';'
 	}
 
 	function revealSwipeHint() {
@@ -449,10 +452,6 @@
 	const seekPreviewLeft = ref(0)
 	const seekPreviewTimeText = ref('0:00')
 	/** 拖动中实时 scrub：节流 + 最小步进，减少连打 seek 造成的卡顿 */
-	const LIVE_SEEK_GAP_MS = 90
-	const LIVE_SEEK_MIN_DT = 0.28
-	let lastLiveSeekMs = 0
-	let lastLiveSeekT = -1
 	let pendingSeekT = -1
 	let liveSeekTimer: number = 0
 	let lastUiProgMs = 0
@@ -575,46 +574,6 @@
 		}
 	}
 
-	function doLiveSeek(idx: number, t: number) {
-		lastLiveSeekMs = Date.now()
-		lastLiveSeekT = t
-		pendingSeekT = -1
-		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
-			ctx.seek(t)
-		} catch (err) {
-			console.log('[swipe] liveSeek ' + err)
-		}
-	}
-
-	function queueLiveSeek(idx: number, t: number, force: boolean) {
-		pendingSeekT = t
-		if (force) {
-			clearLiveSeekTimer()
-			doLiveSeek(idx, t)
-			return
-		}
-		const now = Date.now()
-		const dtOk = lastLiveSeekT < 0 || Math.abs(t - lastLiveSeekT) >= LIVE_SEEK_MIN_DT
-		const timeOk = now - lastLiveSeekMs >= LIVE_SEEK_GAP_MS
-		if (dtOk && timeOk) {
-			clearLiveSeekTimer()
-			doLiveSeek(idx, t)
-			return
-		}
-		// 尾帧补一次，停手或减速时画面仍能跟上
-		if (liveSeekTimer == 0) {
-			const wait = Math.max(16, LIVE_SEEK_GAP_MS - (now - lastLiveSeekMs))
-			liveSeekTimer = setTimeout(() => {
-				liveSeekTimer = 0
-				if (!seeking.value || pendingSeekT < 0) {
-					return
-				}
-				doLiveSeek(current.value, pendingSeekT)
-			}, wait)
-		}
-	}
-
 	function onProgStart(e: UniTouchEvent) {
 		if (playDuration.value <= 0) {
 			return
@@ -622,8 +581,6 @@
 		const idx = current.value
 		wasPlayingBeforeSeek = !paused.value
 		seeking.value = true
-		lastLiveSeekMs = 0
-		lastLiveSeekT = -1
 		pendingSeekT = -1
 		clearLiveSeekTimer()
 		const r = ratioFromPageX(touchPageX(e))
@@ -632,7 +589,6 @@
 			const ctx = uni.createVideoContext('swipeVideo' + idx)
 			ctx.pause()
 		} catch (_) { }
-		queueLiveSeek(idx, r * playDuration.value, true)
 		haptic('light')
 	}
 
@@ -640,9 +596,8 @@
 		if (!seeking.value) {
 			return
 		}
-		const r = ratioFromPageX(touchPageX(e))
-		syncSeekPreviewUi(r)
-		queueLiveSeek(current.value, r * playDuration.value, false)
+		// 拖动只更新 UI，松手再 seek
+		syncSeekPreviewUi(ratioFromPageX(touchPageX(e)))
 	}
 
 	function onProgEnd(e: UniTouchEvent) {
@@ -694,7 +649,6 @@
 	function resetProgress() {
 		clearLiveSeekTimer()
 		pendingSeekT = -1
-		lastLiveSeekT = -1
 		playCurrent.value = 0
 		uiPlayCurrent.value = 0
 		videoInitialTime.value = 0
@@ -876,39 +830,11 @@
 		}
 	}
 
-	/** 预载：静音短播再暂停，触发解码缓冲 */
+	/** 预载占位：地址由 prefetchAround→ensurePlay 完成，不再短播第二个解码器 */
 	function warmNextVideo(idx: number) {
-		if (!pageVisible.value) {
+		if (idx < 0) {
 			return
 		}
-		if (idx != current.value + 1) {
-			return
-		}
-		if (idx < 0 || idx >= items.value.length) {
-			return
-		}
-		if (items.value[idx].playUrl.length == 0) {
-			return
-		}
-		setTimeout(() => {
-			if (!pageVisible.value || idx != current.value + 1) {
-				return
-			}
-			try {
-				const ctx = uni.createVideoContext('swipeVideo' + idx)
-				ctx.play()
-				setTimeout(() => {
-					if (idx == current.value) {
-						return
-					}
-					try {
-						ctx.pause()
-					} catch (_) { }
-				}, 160)
-			} catch (e) {
-				console.log('[swipe] warm ' + e)
-			}
-		}, 180)
 	}
 
 	/** 当前条及后续 1～2 条拉播放地址 */
@@ -1365,11 +1291,38 @@
 			}
 			if (added > 0) {
 				items.value = merged
+				trimSwipeWindow()
 			}
 		} catch (e) {
 			console.log('[swipe] more ' + e)
 		} finally {
 			loadingMore.value = false
+		}
+	}
+
+	/** 推荐流滑块封顶：丢掉当前前方过远的条目，控制 swiper 节点数 */
+	const SWIPE_WINDOW_MAX = 28
+	const SWIPE_KEEP_BEFORE = 8
+	function trimSwipeWindow() {
+		if (seriesMode.value) {
+			return
+		}
+		const n = items.value.length
+		if (n <= SWIPE_WINDOW_MAX) {
+			return
+		}
+		const c = current.value
+		if (c <= SWIPE_KEEP_BEFORE) {
+			return
+		}
+		const drop = c - SWIPE_KEEP_BEFORE
+		if (drop <= 0) {
+			return
+		}
+		items.value = items.value.slice(drop)
+		current.value = c - drop
+		if (feedSnapshot.length > 0) {
+			feedCurrent = current.value
 		}
 	}
 
@@ -1413,6 +1366,8 @@
 		}, 80)
 		if (idx >= items.value.length - 3) {
 			loadMore()
+		} else {
+			trimSwipeWindow()
 		}
 	}
 
@@ -1919,8 +1874,9 @@
 	onShow(() => {
 		syncSwipeLayout()
 		pageVisible.value = true
+		// 顶栏叠在视频上：始终浅色状态栏图标，否则浅色主题下看不清
+		enableAppImmersiveEdge(true)
 		try {
-			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/swipe/swipe')
 		} catch (_) { }
 		if (seriesMode.value) {
@@ -1971,7 +1927,7 @@
 <style>
 	.root {
 		flex: 1;
-		background-color: #000000;
+		background-color: var(--hg-video-letterbox);
 	}
 
 	.nav {
@@ -1986,21 +1942,25 @@
 		padding-left: 14px;
 		padding-right: 14px;
 		padding-bottom: 10px;
-		background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0));
+		/* 叠在视频上：始终深色压暗，避免浅色主题顶栏发白雾 */
+		background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
 	}
 
 	.nav-side {
 		width: 56px;
-		height: 40px;
+		height: 44px;
 	}
 
 	.nav-back {
-		width: 40px;
-		height: 40px;
-		border-radius: 20px;
+		width: 44px;
+		height: 44px;
+		border-radius: 22px;
 		align-items: center;
 		justify-content: center;
-		background-color: rgba(26, 29, 38, 0.55);
+		background-color: rgba(0, 0, 0, 0.45);
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.22);
 	}
 
 	.nav-press {
@@ -2014,19 +1974,19 @@
 	}
 
 	.nav-title {
-		color: #F2F3F5;
+		color: #FFFFFF;
 		font-size: 16px;
 		font-weight: bold;
 	}
 
 	.swiper {
 		flex: 1;
-		background-color: #000000;
+		background-color: var(--hg-video-letterbox);
 	}
 
 	.slide {
 		flex: 1;
-		background-color: #000000;
+		background-color: var(--hg-video-letterbox);
 		position: relative;
 		overflow: hidden;
 	}
@@ -2045,7 +2005,7 @@
 		top: 0;
 		right: 0;
 		bottom: 0;
-		background-color: #1A1820;
+		background-color: var(--hg-surface);
 	}
 
 	.player {
@@ -2078,7 +2038,8 @@
 	}
 
 	.speed-badge-text {
-		color: #F2F3F5;
+		/* 叠在视频上：始终浅色字，不跟主题变深 */
+		color: #FFFFFF;
 		font-size: 13px;
 		font-weight: bold;
 		letter-spacing: 1px;
@@ -2107,7 +2068,7 @@
 		height: 64px;
 		border-radius: 32px;
 		background-color: rgba(0, 0, 0, 0.45);
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 28px;
 		text-align: center;
 		line-height: 64px;
@@ -2123,7 +2084,7 @@
 	}
 
 	.center-tip-text {
-		color: #F2F3F5;
+		color: #FFFFFF;
 		font-size: 13px;
 		text-align: center;
 		background-color: rgba(0, 0, 0, 0.55);
@@ -2133,7 +2094,7 @@
 
 	.center-tip-sub {
 		margin-top: 12px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 		background-color: rgba(0, 0, 0, 0.4);
 		padding: 8px 14px;
@@ -2189,12 +2150,12 @@
 		border-style: solid;
 		border-color: rgba(255, 255, 255, 0.35);
 		overflow: hidden;
-		background-color: #1A1C20;
+		background-color: var(--hg-surface);
 	}
 
 	.seek-preview-time {
 		margin-top: 6px;
-		color: #F2F3F5;
+		color: #FFFFFF;
 		font-size: 11px;
 		background-color: rgba(0, 0, 0, 0.5);
 		padding: 2px 8px;
@@ -2213,51 +2174,51 @@
 	}
 
 	.prog-track {
-		height: 16px;
+		height: 24px;
 		justify-content: center;
 		position: relative;
 	}
 
 	.prog-track-on {
-		height: 22px;
+		height: 28px;
 	}
 
 	.prog-base {
 		position: absolute;
 		left: 0;
 		right: 0;
-		top: 7px;
-		height: 1px;
+		top: 11px;
+		height: 2px;
 		border-radius: 1px;
 		background-color: rgba(255, 255, 255, 0.18);
 	}
 
 	.prog-base-on {
-		top: 9px;
-		height: 3px;
+		top: 12px;
+		height: 4px;
 		border-radius: 2px;
 		background-color: rgba(255, 255, 255, 0.28);
 	}
 
 	.prog-fill {
-		height: 1px;
+		height: 2px;
 		border-radius: 1px;
 		background-color: rgba(255, 255, 255, 0.72);
 		position: absolute;
 		left: 0;
-		top: 7px;
+		top: 11px;
 	}
 
 	.prog-fill-on {
-		top: 9px;
-		height: 3px;
+		top: 12px;
+		height: 4px;
 		border-radius: 2px;
 		background-color: #FFFFFF;
 	}
 
 	.prog-thumb {
 		position: absolute;
-		top: 5px;
+		top: 6px;
 		width: 12px;
 		height: 12px;
 		border-radius: 6px;
@@ -2266,10 +2227,10 @@
 
 	.badge-ep {
 		align-self: flex-start;
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 11px;
 		font-weight: bold;
-		background-color: #E8C27A;
+		background-color: var(--hg-gold);
 		padding: 3px 8px;
 		border-radius: 4px;
 		margin-bottom: 8px;
@@ -2283,7 +2244,7 @@
 
 	.meta {
 		margin-top: 6px;
-		color: #C8CCD3;
+		color: rgba(255, 255, 255, 0.78);
 		font-size: 12px;
 	}
 
@@ -2305,11 +2266,11 @@
 		width: 46px;
 		height: 46px;
 		border-radius: 23px;
-		background-color: rgba(26, 29, 38, 0.78);
+		background-color: rgba(0, 0, 0, 0.45);
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
-		color: #F2F3F5;
+		border-color: rgba(255, 255, 255, 0.22);
+		color: #FFFFFF;
 		font-size: 14px;
 		font-weight: bold;
 		text-align: center;
@@ -2325,19 +2286,19 @@
 	.act-mark-like {
 		color: #FF5A6B;
 		background-color: rgba(40, 18, 22, 0.88);
-		border-color: #5A2A32;
+		border-color: rgba(255, 90, 107, 0.45);
 	}
 
 	.act-mark-star {
 		color: #E8C27A;
-		background-color: #2A2218;
-		border-color: #4A3A22;
+		background-color: rgba(0, 0, 0, 0.45);
+		border-color: rgba(232, 194, 122, 0.45);
 	}
 
 	.act-mark-gold {
 		color: #E8C27A;
-		border-color: #4A3A22;
-		background-color: #2A2218;
+		border-color: rgba(232, 194, 122, 0.45);
+		background-color: rgba(0, 0, 0, 0.45);
 	}
 
 	.act-mark-img {
@@ -2352,7 +2313,7 @@
 	}
 
 	.act-label {
-		color: #C8CCD3;
+		color: rgba(255, 255, 255, 0.88);
 		font-size: 11px;
 	}
 
@@ -2362,18 +2323,18 @@
 		top: 0;
 		right: 0;
 		bottom: 0;
-		background-color: rgba(0, 0, 0, 0.55);
+		background-color: var(--hg-mask);
 		justify-content: flex-end;
 		z-index: 80;
 	}
 
 	.cmt-sheet {
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-top-left-radius: 18px;
 		border-top-right-radius: 18px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 		overflow: hidden;
 	}
 
@@ -2387,12 +2348,12 @@
 		width: 40px;
 		height: 4px;
 		border-radius: 2px;
-		background-color: #3A3E48;
+		background-color: var(--hg-border);
 	}
 
 	.cmt-handle-hint {
 		margin-top: 6px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 11px;
 	}
 
@@ -2404,13 +2365,13 @@
 	}
 
 	.cmt-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 16px;
 		font-weight: bold;
 	}
 
 	.cmt-close {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 		padding: 6px 10px;
 	}
@@ -2427,7 +2388,7 @@
 	}
 
 	.cmt-foot-text {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 
@@ -2437,7 +2398,7 @@
 	}
 
 	.cmt-empty-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 
@@ -2446,23 +2407,23 @@
 		padding-bottom: 12px;
 		border-bottom-width: 1px;
 		border-bottom-style: solid;
-		border-bottom-color: #2A2E38;
+		border-bottom-color: var(--hg-border);
 	}
 
 	.cmt-user {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 12px;
 	}
 
 	.cmt-text {
 		margin-top: 6px;
-		color: #C8CCD3;
+		color: var(--hg-text-2);
 		font-size: 14px;
 	}
 
 	.cmt-time {
 		margin-top: 6px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 11px;
 	}
 
@@ -2478,28 +2439,28 @@
 		padding-top: 10px;
 		border-top-width: 1px;
 		border-top-style: solid;
-		border-top-color: #2A2E38;
-		background-color: #161920;
+		border-top-color: var(--hg-border);
+		background-color: var(--hg-surface);
 	}
 
 	.cmt-input {
 		flex: 1;
-		height: 40px;
+		height: 44px;
 		padding-left: 12px;
 		padding-right: 12px;
-		border-radius: 20px;
-		background-color: #22262F;
-		color: #F2F3F5;
-		font-size: 14px;
+		border-radius: 22px;
+		background-color: var(--hg-surface-2);
+		color: var(--hg-text);
+		font-size: 15px;
 	}
 
 	.cmt-send {
 		margin-left: 10px;
-		padding-left: 14px;
-		padding-right: 14px;
-		height: 36px;
-		border-radius: 18px;
-		background-color: #E8C27A;
+		padding-left: 16px;
+		padding-right: 16px;
+		height: 44px;
+		border-radius: 22px;
+		background-color: var(--hg-gold);
 		align-items: center;
 		justify-content: center;
 	}
@@ -2509,7 +2470,7 @@
 	}
 
 	.cmt-send-text {
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 13px;
 		font-weight: bold;
 	}
@@ -2543,12 +2504,12 @@
 		flex: 1;
 		align-items: center;
 		justify-content: center;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 		padding: 24px;
 	}
 
 	.state-boot {
-		background-color: #1A1820;
+		background-color: var(--hg-surface);
 	}
 
 	.boot-skel {
@@ -2560,7 +2521,7 @@
 	.boot-skel-bar {
 		height: 10px;
 		border-radius: 6px;
-		background-color: #2A2E38;
+		background-color: var(--hg-border);
 		margin-bottom: 10px;
 	}
 
@@ -2581,8 +2542,8 @@
 		width: 56px;
 		height: 56px;
 		border-radius: 16px;
-		background-color: #2A261C;
-		color: #E8C27A;
+		background-color: var(--hg-chip-soft);
+		color: var(--hg-gold);
 		font-size: 22px;
 		font-weight: bold;
 		text-align: center;
@@ -2591,21 +2552,42 @@
 	}
 
 	.state-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 14px;
 		text-align: center;
 	}
 
 	.state-sub {
 		margin-top: 8px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 		text-align: center;
 	}
 
 	.state-action {
 		margin-top: 12px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
+	}
+
+	@media (prefers-color-scheme: light) {
+		/* 仅空态/letterbox 跟浅色；顶栏与视频叠层保持深色可读 */
+		.root,
+		.swiper,
+		.slide {
+			background-color: var(--hg-bg-page);
+		}
+
+		.cover-fallback {
+			background-color: var(--hg-surface-2);
+		}
+
+		.state {
+			background-color: var(--hg-bg-page);
+		}
+
+		.state-boot {
+			background-color: var(--hg-surface);
+		}
 	}
 </style>

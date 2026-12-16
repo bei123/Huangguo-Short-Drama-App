@@ -1,9 +1,10 @@
 /**
- * 黄果短剧设计 token（第一期）
- * 深色底 + 香槟金，页面内也可直接使用同色值保持一致
+ * 黄果短剧设计 token（SCSS 编译期默认 = 深色）
+ * 运行时明暗请用 App.uvue 的 CSS 变量 var(--hg-*)，
+ * 并随 prefers-color-scheme / setAppTheme 切换。
  */
 
-/* —— 黄果色板 —— */
+/* —— 黄果色板（深色默认） —— */
 $hg-bg: #0E1015;
 $hg-bg-page: #12141a;
 $hg-surface: #1A1D26;

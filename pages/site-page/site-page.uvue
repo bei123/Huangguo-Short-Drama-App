@@ -57,14 +57,14 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 14px; }
 	.state-box { padding-top: 80px; align-items: center; }
-	.state-text { color: #9aa0aa; font-size: 14px; }
-	.subtitle { color: #8a8e96; font-size: 13px; margin-bottom: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
+	.subtitle { color: var(--hg-text-3); font-size: 13px; margin-bottom: 14px; }
 	.card {
-		background-color: #1c1f27; border-radius: 8px; padding: 12px; margin-bottom: 10px;
+		background-color: var(--hg-surface); border-radius: 8px; padding: 12px; margin-bottom: 10px;
 	}
-	.card-title { color: #e8c27a; font-size: 15px; font-weight: bold; }
-	.card-content { margin-top: 8px; color: #c8ccd3; font-size: 13px; }
+	.card-title { color: var(--hg-gold); font-size: 15px; font-weight: bold; }
+	.card-content { margin-top: 8px; color: var(--hg-text-2); font-size: 13px; }
 </style>

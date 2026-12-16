@@ -74,8 +74,17 @@
 						<view class="menu-line-meta">
 							<text class="menu-text">切换线路</text>
 							<view class="menu-sub-row">
-								<text class="menu-sub">{{currentHost}}</text>
+								<text class="menu-sub" max-lines="1">{{currentHost}}</text>
 								<text v-if="currentLatencyMs >= 0" class="menu-sub-ms" :class="currentLatencyClass"> · {{currentLatencyMs}}ms</text>
+							</view>
+						</view>
+						<text class="menu-arrow">›</text>
+					</view>
+					<view class="menu-item" hover-class="menu-hover" @click="openThemeSheet">
+						<view class="menu-line-meta">
+							<text class="menu-text">外观主题</text>
+							<view class="menu-sub-row">
+								<text class="menu-sub">{{themeLabel}}</text>
 							</view>
 						</view>
 						<text class="menu-arrow">›</text>
@@ -128,7 +137,7 @@
 							@click="pickLine(item)"
 						>
 							<view class="line-item-left">
-								<text class="line-host">{{item.host}}</text>
+								<text class="line-host" max-lines="1">{{item.host}}</text>
 								<text v-if="item.selected" class="line-tag">使用中</text>
 							</view>
 							<text class="line-ms" :class="latencyClass(item)">{{latencyText(item)}}</text>
@@ -149,7 +158,7 @@
 	import { isLoggedIn, getUser, HgUser } from '../../common/auth/session.uts'
 	import { fetchMe, logout } from '../../common/api/account.uts'
 	import { fetchUnreadCount, prefetchMyHistory } from '../../common/api/interact.uts'
-	import { installLiquidTabBar, syncLiquidTabIndex, uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
+	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { getWindowHeight, getSafeBottom, refreshLayout, pagePadBottomStyle } from '../../common/ui/layout.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { getHgBaseUrl } from '../../common/http/config.uts'
@@ -163,10 +172,47 @@
 	} from '../../common/http/endpoint-probe.uts'
 	import { EASE_DRAWER, EASE_OUT, DUR_SHEET_IN, DUR_SHEET_OUT, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 	import { checkAppUpdate, getDisplayAppVersionLabel, hasAppUpdate, onAppUpdateFlagChange } from '../../common/app/update.uts'
+	import {
+		AppThemePref,
+		colorMask,
+		currentThemeLabel,
+		onThemeChange,
+		setThemePref
+	} from '../../common/ui/theme.uts'
 
 	refreshLayout()
 	const pagePadStyle = ref(pagePadBottomStyle(16, 16))
 	const nameFontStyle = ref(fontStyle(20))
+	const themeLabel = ref(currentThemeLabel())
+
+	function refreshThemeLabel() {
+		themeLabel.value = currentThemeLabel()
+	}
+
+	onThemeChange(() => {
+		refreshThemeLabel()
+		enableAppImmersiveEdge(false)
+	})
+
+	function openThemeSheet() {
+		uni.showActionSheet({
+			itemList: ['跟随系统', '浅色', '深色'],
+			success: (res) => {
+				const i = res.tapIndex
+				let pref: AppThemePref = 'dark'
+				if (i == 0) {
+					pref = 'auto'
+				} else if (i == 1) {
+					pref = 'light'
+				} else {
+					pref = 'dark'
+				}
+				setThemePref(pref)
+				refreshThemeLabel()
+				uni.showToast({ title: currentThemeLabel(), icon: 'none' })
+			}
+		})
+	}
 
 	const loggedIn = ref(false)
 	const displayName = ref('点击登录')
@@ -209,7 +255,7 @@
 	const sheetSafeBot = ref(Math.max(16, getSafeBottom()))
 	const sheetStyle = ref('height:' + sheetH.value + 'px;margin-bottom:0px')
 	const sheetLiveStyle = ref(sheetStyle.value)
-	const sheetMaskStyle = ref('opacity:0;background-color:rgba(0,0,0,0.55)')
+	const sheetMaskStyle = ref('opacity:0;background-color:' + colorMask())
 	const sheetListPadStyle = ref('padding-bottom:' + (sheetSafeBot.value + 8) + 'px')
 
 	function refreshLineSheetStyles() {
@@ -223,7 +269,7 @@
 		}
 		sheetLiveStyle.value = sheet
 		const maskEase = lineSheetTransMs > 0 ? EASE_OUT : 'linear'
-		sheetMaskStyle.value = 'opacity:' + lineSheetMaskAlpha.toFixed(2) + ';background-color:rgba(0,0,0,0.55);transition-property:opacity;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + maskEase + ';'
+		sheetMaskStyle.value = 'opacity:' + lineSheetMaskAlpha.toFixed(2) + ';background-color:' + colorMask() + ';transition-property:opacity;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + maskEase + ';'
 	}
 
 	function syncLayoutStyles() {
@@ -535,7 +581,6 @@
 		refreshAppVersion()
 		syncUpdateFlag()
 		try {
-			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/mine/mine')
 		} catch (_) { }
 	})
@@ -544,11 +589,11 @@
 <style>
 	.root {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.page-inner {
 		padding: 16px;
@@ -557,15 +602,15 @@
 		flex-direction: row;
 		align-items: center;
 		padding: 16px 14px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 14px;
 		margin-bottom: 16px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.profile-hover {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 	.avatar {
 		width: 60px;
@@ -584,21 +629,21 @@
 		flex: 1;
 	}
 	.name {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 20px;
 		font-weight: bold;
 	}
 	.sign {
 		margin-top: 5px;
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 		text-overflow: ellipsis;
 	}
 	.profile-action {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 		padding: 6px 12px;
-		background-color: #2A261C;
+		background-color: var(--hg-chip-soft);
 		border-radius: 14px;
 	}
 	.stats {
@@ -606,11 +651,11 @@
 		align-items: center;
 		padding: 18px 8px;
 		margin-bottom: 20px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 14px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.stat {
 		flex: 1;
@@ -619,20 +664,20 @@
 	.stat-div {
 		width: 1px;
 		height: 28px;
-		background-color: #2A2E38;
+		background-color: var(--hg-border);
 	}
 	.stat-n {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 20px;
 		font-weight: bold;
 	}
 	.stat-l {
 		margin-top: 6px;
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 	.group-label {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 		margin-bottom: 8px;
 		margin-left: 4px;
@@ -647,11 +692,12 @@
 		flex-wrap: wrap;
 	}
 	.menu-sub {
-		color: #8A8E96;
-		font-size: 11px;
+		color: var(--hg-text-3);
+		font-size: 12px;
+		text-overflow: ellipsis;
 	}
 	.menu-sub-ms {
-		font-size: 11px;
+		font-size: 12px;
 		font-weight: bold;
 	}
 	.sheet-mask {
@@ -665,12 +711,12 @@
 		z-index: 100;
 	}
 	.sheet {
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-top-left-radius: 18px;
 		border-top-right-radius: 18px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 		overflow: hidden;
 	}
 	.sheet-handle-wrap {
@@ -682,7 +728,7 @@
 		width: 36px;
 		height: 4px;
 		border-radius: 2px;
-		background-color: #3A3E48;
+		background-color: var(--hg-border);
 	}
 	.sheet-top {
 		flex-direction: row;
@@ -694,20 +740,20 @@
 		flex: 1;
 	}
 	.sheet-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 17px;
 		font-weight: bold;
 	}
 	.sheet-sub {
 		margin-top: 4px;
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 	.sheet-action {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 		padding: 8px 12px;
-		background-color: #2A261C;
+		background-color: var(--hg-chip-soft);
 		border-radius: 8px;
 	}
 	.sheet-scroll {
@@ -720,16 +766,16 @@
 		padding: 14px 16px;
 		border-bottom-width: 1px;
 		border-bottom-style: solid;
-		border-bottom-color: #2A2E38;
+		border-bottom-color: var(--hg-border);
 	}
 	.line-item-last {
 		border-bottom-width: 0;
 	}
 	.line-item-on {
-		background-color: #221E16;
+		background-color: var(--hg-chip-soft);
 	}
 	.line-item-hover {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 	.line-item-left {
 		flex-direction: row;
@@ -738,14 +784,16 @@
 		margin-right: 10px;
 	}
 	.line-host {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 13px;
+		text-overflow: ellipsis;
+		flex-shrink: 1;
 	}
 	.line-tag {
 		margin-left: 8px;
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 10px;
-		background-color: #E8C27A;
+		background-color: var(--hg-gold);
 		padding: 2px 6px;
 		border-radius: 4px;
 	}
@@ -760,21 +808,21 @@
 		color: #E8A05A;
 	}
 	.line-ms-slow {
-		color: #E07070;
+		color: var(--hg-danger);
 	}
 	.line-ms-bad {
-		color: #E07070;
+		color: var(--hg-danger);
 	}
 	.line-empty {
 		padding: 28px;
 		align-items: center;
 	}
 	.line-empty-text {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 	.menu {
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 		overflow: hidden;
 		margin-bottom: 18px;
@@ -785,17 +833,17 @@
 		align-items: center;
 		padding: 16px 14px;
 		border-bottom-width: 1px;
-		border-bottom-color: #2A2E38;
+		border-bottom-color: var(--hg-border);
 		border-bottom-style: solid;
 	}
 	.menu-item-last {
 		border-bottom-width: 0;
 	}
 	.menu-hover {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 	.menu-text {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 	}
 	.menu-right {
@@ -803,7 +851,7 @@
 		align-items: center;
 	}
 	.menu-ver {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 13px;
 		margin-right: 8px;
 	}
@@ -815,27 +863,27 @@
 		margin-right: 8px;
 	}
 	.badge {
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 11px;
-		background-color: #E8C27A;
+		background-color: var(--hg-gold);
 		padding: 2px 7px;
 		border-radius: 8px;
 		margin-right: 8px;
 	}
 	.menu-arrow {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 18px;
 	}
 	.logout {
 		margin-top: 8px;
 		height: 46px;
 		border-radius: 12px;
-		background-color: #2A1F1F;
+		background-color: var(--hg-danger-bg);
 		align-items: center;
 		justify-content: center;
 	}
 	.logout-text {
-		color: #E07070;
+		color: var(--hg-danger);
 		font-size: 15px;
 	}
 

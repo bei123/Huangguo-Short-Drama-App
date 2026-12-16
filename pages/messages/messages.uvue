@@ -79,26 +79,26 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 14px 16px 28px 16px; }
 	.read-all { align-items: flex-end; margin-bottom: 12px; }
-	.read-all-text { color: #E8C27A; font-size: 13px; }
+	.read-all-text { color: var(--hg-gold); font-size: 13px; }
 	.state-box { padding-top: 72px; align-items: center; }
-	.state-text { color: #8A8E96; font-size: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.item {
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 		padding: 14px;
 		margin-bottom: 10px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.item-unread {
-		border-color: #3A3428;
-		background-color: #1E1C18;
+		border-color: var(--hg-border);
+		background-color: var(--hg-surface);
 	}
-	.title { color: #F2F3F5; font-size: 15px; font-weight: bold; }
-	.content { margin-top: 6px; color: #C8CCD3; font-size: 13px; }
-	.time { margin-top: 8px; color: #6F737A; font-size: 11px; }
+	.title { color: var(--hg-text); font-size: 15px; font-weight: bold; }
+	.content { margin-top: 6px; color: var(--hg-text-2); font-size: 13px; }
+	.time { margin-top: 8px; color: var(--hg-text-3); font-size: 11px; }
 </style>

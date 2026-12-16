@@ -6,10 +6,15 @@
 			<view v-if="loading && videos.length == 0" class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
+			<view v-else-if="loadError.length > 0 && videos.length == 0" class="state-box" @click="reload">
+				<text class="state-text">{{loadError}}</text>
+				<text class="state-action">点击重试</text>
+			</view>
+			<hg-empty v-else-if="videos.length == 0" mark="题" title="暂无作品" desc="这个专题还没有内容"></hg-empty>
 			<template v-else>
 				<text class="intro">{{intro}}</text>
 				<view class="grid">
-					<view v-for="item in videos" :key="item.id" class="grid-card">
+					<view v-for="item in videos" :key="item.id" class="grid-card" :style="cardStyle">
 						<hg-video-card
 							:id="item.id"
 							:title="item.title"
@@ -41,23 +46,36 @@
 	import { fetchTopicDetail } from '../../common/api/topics.uts'
 	import { TopicItem } from '../../common/models/extra.uts'
 	import { VideoCard } from '../../common/models/video.uts'
+	import { gridCardSize, refreshLayout } from '../../common/ui/layout.uts'
 
 	const slug = ref('')
 	const intro = ref('')
 	const loading = ref(true)
+	const loadError = ref('')
 	const videos = ref<VideoCard[]>([] as VideoCard[])
 	const related = ref<TopicItem[]>([] as TopicItem[])
 	const page = ref(1)
 	const pages = ref(1)
 
-	const winW = uni.getWindowInfo().windowWidth
-	const cardW = Math.floor((winW - 16 - 16 - 16) / 3)
-	const cardH = Math.floor(cardW * 1.36)
+	refreshLayout()
+	const size0 = gridCardSize(16, 8, 4.0 / 3.0)
+	const cardW = ref(size0[0])
+	const cardH = ref(size0[1])
+	const cardStyle = ref('width:' + size0[0] + 'px')
 	const relCoverW = 140
 	const relCoverH = 80
 
+	function syncGrid() {
+		refreshLayout()
+		const size = gridCardSize(16, 8, 4.0 / 3.0)
+		cardW.value = size[0]
+		cardH.value = size[1]
+		cardStyle.value = 'width:' + size[0] + 'px'
+	}
+
 	async function reload() {
 		loading.value = true
+		loadError.value = ''
 		try {
 			const d = await fetchTopicDetail(slug.value, 1)
 			intro.value = d.topic.intro
@@ -67,6 +85,7 @@
 			pages.value = d.pages
 			uni.setNavigationBarTitle({ title: d.topic.title })
 		} catch (e) {
+			loadError.value = '加载失败，点击重试'
 			console.log('[topic] ' + e)
 		} finally {
 			loading.value = false
@@ -99,20 +118,26 @@
 		slug.value = options['slug'] ?? ''
 		const title = options['title'] ?? '专题'
 		uni.setNavigationBarTitle({ title: title })
+		syncGrid()
 		reload()
+	})
+
+	onShow(() => {
+		syncGrid()
 	})
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 14px 16px 28px 16px; }
 	.state-box { padding-top: 80px; align-items: center; }
-	.state-text { color: #9aa0aa; font-size: 14px; }
-	.intro { color: #b0b4bc; font-size: 13px; margin-bottom: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
+	.intro { color: var(--hg-text-2); font-size: 13px; margin-bottom: 14px; }
 	.grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
-	.grid-card { width: 31%; margin-bottom: 16px; align-items: center; }
-	.section-title { color: #f2f2f2; font-size: 16px; font-weight: bold; margin-top: 10px; margin-bottom: 10px; }
+	.grid-card { margin-bottom: 16px; }
+	.section-title { color: var(--hg-text); font-size: 16px; font-weight: bold; margin-top: 10px; margin-bottom: 10px; }
 	.rel-row { height: 120px; flex-direction: row; }
 	.rel-item { width: 140px; margin-right: 10px; align-items: center; }
-	.rel-title { margin-top: 4px; width: 140px; color: #d0d3d9; font-size: 12px; text-overflow: ellipsis; text-align: center; }
+	.rel-title { margin-top: 4px; width: 140px; color: var(--hg-text-2); font-size: 12px; text-overflow: ellipsis; text-align: center; }
 </style>

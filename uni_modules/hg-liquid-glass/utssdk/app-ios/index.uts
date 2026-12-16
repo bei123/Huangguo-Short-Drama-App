@@ -2,6 +2,7 @@ import {
 	ShowLiquidTabBar,
 	HideLiquidTabBar,
 	SetLiquidTabIndex,
+	EnableImmersiveEdge,
 	LiquidTabSelect,
 	CreateHgGlassPanel,
 	HgGlassHandle
@@ -9,6 +10,11 @@ import {
 import { GlassTabHost } from 'GlassTabHost'
 
 let userCallback: LiquidTabSelect | null = null
+
+/** iOS：同步底栏浅/深色图标对比度；安全区由系统处理 */
+export const enableImmersiveEdge: EnableImmersiveEdge = function (lightChrome: boolean): void {
+	GlassTabHost.shared.setLightChrome(lightChrome)
+}
 
 export const showLiquidTabBar: ShowLiquidTabBar = function (onSelect: LiquidTabSelect): void {
 	userCallback = onSelect

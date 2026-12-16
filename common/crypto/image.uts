@@ -11,6 +11,9 @@ const memCache = new Map<string, string>()
 /** 本地路径 → 缓存键，解码失败时能删掉对应条目 */
 const pathToId = new Map<string, string>()
 const inflight = new Map<string, Promise<string> | null>()
+/** 内存封面路径上限，超出按插入顺序淘汰 */
+const MEM_CACHE_MAX = 96
+const memOrder: string[] = [] as string[]
 
 const COVER_BASE_KEY = 'hg_cover_base'
 const COVER_HOST_KEY = 'hg_cover_hosts'
@@ -71,7 +74,7 @@ function cacheIdentity(url: string): string {
 	return url
 }
 
-/** 同步读内存/磁盘缓存，供 hg-cover 首帧立刻展示 */
+/** 仅读内存缓存（同步）；磁盘探测放到 loadDecryptedCover，避免首屏刷 accessSync */
 export function peekCachedCover(rawUrl: string): string {
 	const url = resolveCoverUrl(rawUrl)
 	if (url.length == 0) {
@@ -81,12 +84,6 @@ export function peekCachedCover(rawUrl: string): string {
 	const cached = memCache.get(id)
 	if (cached != null && cached!.length > 0) {
 		return cached!
-	}
-	// 磁盘命中也同步回填内存，避免占位闪一下再出图
-	const disk = tryDiskCache(id)
-	if (disk.length > 0) {
-		rememberCover(id, disk)
-		return disk
 	}
 	return ''
 }
@@ -140,9 +137,28 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 }
 
 function rememberCover(id: string, path: string) {
+	const existed = memCache.get(id)
+	if (existed == null) {
+		memOrder.push(id)
+	}
 	memCache.set(id, path)
 	if (path.length > 0) {
 		pathToId.set(path, id)
+	}
+	while (memOrder.length > MEM_CACHE_MAX) {
+		const old = memOrder.shift()
+		if (old == null || old.length == 0) {
+			continue
+		}
+		if (old == id) {
+			memOrder.push(old)
+			break
+		}
+		const oldPath = memCache.get(old)
+		memCache.delete(old)
+		if (oldPath != null && oldPath!.length > 0) {
+			pathToId.delete(oldPath!)
+		}
 	}
 }
 
@@ -155,6 +171,10 @@ export function invalidateCoverFile(path: string): void {
 	if (id != null) {
 		memCache.delete(id!)
 		pathToId.delete(path)
+		const oi = memOrder.indexOf(id!)
+		if (oi >= 0) {
+			memOrder.splice(oi, 1)
+		}
 	}
 	const fs = uni.getFileSystemManager()
 	const dot = path.lastIndexOf('.')
@@ -207,16 +227,46 @@ async function tryCoverUrls(url: string, cacheId: string): Promise<string> {
 }
 
 // #ifdef APP-ANDROID
+function errorMessage(e: any): string {
+	try {
+		const err = e as Error
+		if (err != null && err.message != null && err.message.length > 0) {
+			return err.message
+		}
+	} catch (_) { }
+	return '' + e
+}
+
+function isTempPathError(msg: string): boolean {
+	if (msg.indexOf('temp missing') >= 0) {
+		return true
+	}
+	if (msg.indexOf('cover empty') >= 0) {
+		return true
+	}
+	if (msg.indexOf('stage fail') >= 0) {
+		return true
+	}
+	if (msg.indexOf('IllegalStateException') >= 0 && msg.indexOf('cover') >= 0) {
+		return true
+	}
+	return false
+}
+
 async function downloadOne(url: string, cacheId: string): Promise<string> {
 	try {
 		return await downloadViaTempFile(url, cacheId)
 	} catch (e) {
-		const msg = '' + e
-		// 临时文件路径原生读不到时，退回 arraybuffer（小图仍可用）
-		if (msg.indexOf('temp missing') >= 0) {
+		const msg = errorMessage(e)
+		// 沙盒/模拟器上临时路径常读不到：改走 arraybuffer，不再把 temp missing 抛到控制台
+		if (isTempPathError(msg)) {
 			return await downloadViaRequest(url, cacheId)
 		}
-		throw e as Error
+		try {
+			return await downloadViaRequest(url, cacheId)
+		} catch (_) {
+			throw e as Error
+		}
 	}
 }
 
@@ -241,7 +291,7 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 					stage = stageDownload(temp, cacheId)
 				} catch (copyErr) {
 					unlinkQuiet(temp)
-					reject(new Error('cover temp missing'))
+					reject(new Error('cover stage fail'))
 					return
 				}
 				decryptCoverFileAsync(stage, coverDir(), urlKey(cacheId)).then((path: string) => {
@@ -251,7 +301,13 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 				}).catch((e: any) => {
 					unlinkAny(stage)
 					unlinkQuiet(temp)
-					reject(e as Error)
+					// 统一成可识别文案，便于 downloadOne 走内存下载
+					const msg = errorMessage(e)
+					if (isTempPathError(msg)) {
+						reject(new Error('cover temp missing'))
+					} else {
+						reject(new Error(msg.length > 0 ? msg : 'cover decrypt fail'))
+					}
 				})
 			},
 			fail: (err) => {
@@ -364,8 +420,19 @@ function stageDownload(temp: string, cacheId: string): string {
 	} catch (_) {
 		fs.mkdirSync(dir, true)
 	}
-	const stage = dir + '/stage_' + urlKey(cacheId) + '.bin'
-	fs.copyFileSync(temp, stage)
+	// 带时间戳，避免并发同 key 互相覆盖/删掉
+	const stage = dir + '/stage_' + urlKey(cacheId) + '_' + Date.now() + '.bin'
+	let src = temp
+	if (src.indexOf('file://') == 0) {
+		src = src.substring(7)
+	}
+	fs.copyFileSync(src, stage)
+	// 拷完立刻校验，避免把无效路径交给原生
+	try {
+		fs.accessSync(stage)
+	} catch (_) {
+		throw new Error('cover stage fail')
+	}
 	return stage
 }
 

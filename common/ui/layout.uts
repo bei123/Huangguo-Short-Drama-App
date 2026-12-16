@@ -101,7 +101,7 @@ export function getTabBottomGap(): number {
 }
 
 export function makeStatusSpacerStyle(): string {
-	return 'height:' + getStatusBarHeight() + 'px'
+	return 'height:' + getSafeTop() + 'px'
 }
 
 export function makeTabBottomGapStyle(): string {

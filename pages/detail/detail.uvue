@@ -8,12 +8,16 @@
 				<text class="detail-nav-title">详情</text>
 				<view class="detail-nav-side"></view>
 			</view>
-			<!-- #ifdef APP-IOS -->
-			<hg-skeleton v-if="loading" kind="detail"></hg-skeleton>
+			<!-- #ifdef APP -->
+			<scroll-view v-if="loading" class="skel-scroll" direction="vertical">
+				<view class="skel-pad">
+					<hg-skeleton kind="detail"></hg-skeleton>
+				</view>
+			</scroll-view>
 			<!-- #endif -->
-			<!-- #ifndef APP-IOS -->
+			<!-- #ifndef APP -->
 			<view v-if="loading" class="state-box">
-				<text class="state-text">加载中…</text>
+				<hg-skeleton kind="detail"></hg-skeleton>
 			</view>
 			<!-- #endif -->
 			<view v-else-if="errorText.length > 0" class="state-box" @click="loadDetail">
@@ -81,23 +85,10 @@
 						<view v-if="speedBoost" class="speed-badge" :style="speedBadgeStyle">
 							<text class="speed-badge-text">2×</text>
 						</view>
-						<!-- 拖动预览：迷你 video 跟手 seek，画面随进度变（封面只作垫底） -->
+						<!-- 拖动预览：只显示封面+时间，松手再 seek，避免双播放器跟手跳 -->
 						<view v-if="seeking" class="seek-preview" :style="seekPreviewStyle">
 							<view class="seek-preview-frame">
 								<hg-cover :src="detail!.cover" :width="PREVIEW_W" :height="PREVIEW_H" :radius="6"></hg-cover>
-								<video
-									id="detailSeekPreview"
-									class="seek-preview-video"
-									:style="'width:' + PREVIEW_W + 'px;height:' + PREVIEW_H + 'px'"
-									:src="playUrl"
-									:muted="true"
-									:controls="false"
-									:show-center-play-btn="false"
-									:show-play-btn="false"
-									:autoplay="false"
-									:enable-progress-gesture="false"
-									object-fit="cover"
-								></video>
 							</view>
 							<text class="seek-preview-time">{{seekPreviewTimeText}} / {{formatTime(playDuration)}}</text>
 						</view>
@@ -157,13 +148,22 @@
 				<view v-if="!customFullscreen" class="header-strip">
 					<text class="title" :style="titleFontStyle" :max-lines="1">{{detail!.title}}</text>
 					<view class="act-row">
-						<view class="act" :class="liked ? 'act-on' : ''" hover-class="act-hover" @click="toggleLike">
+						<view class="act" hover-class="act-hover" @click="toggleLike">
+							<view class="act-mark" :class="liked ? 'act-mark-like' : ''">
+								<text class="act-icon" :class="liked ? 'act-icon-like' : ''">{{liked ? '♥' : '♡'}}</text>
+							</view>
 							<text class="act-text" :class="liked ? 'act-text-on' : ''">{{liked ? '已赞' : '点赞'}}</text>
 						</view>
-						<view class="act" :class="collected ? 'act-on' : ''" hover-class="act-hover" @click="toggleCollect">
+						<view class="act" hover-class="act-hover" @click="toggleCollect">
+							<view class="act-mark" :class="collected ? 'act-mark-star' : ''">
+								<text class="act-icon" :class="collected ? 'act-icon-star' : ''">{{collected ? '★' : '☆'}}</text>
+							</view>
 							<text class="act-text" :class="collected ? 'act-text-on' : ''">{{collected ? '已藏' : '收藏'}}</text>
 						</view>
-						<view class="act act-last" :class="showRatePanel || myScore > 0 ? 'act-on' : ''" hover-class="act-hover" @click="openRate">
+						<view class="act act-last" hover-class="act-hover" @click="openRate">
+							<view class="act-mark" :class="showRatePanel || myScore > 0 ? 'act-mark-star' : ''">
+								<text class="act-icon" :class="showRatePanel || myScore > 0 ? 'act-icon-star' : ''">{{myScore > 0 ? '★' : '☆'}}</text>
+							</view>
 							<text class="act-text" :class="showRatePanel || myScore > 0 ? 'act-text-on' : ''">{{myScore > 0 ? (myScore + '星') : '评分'}}</text>
 						</view>
 					</view>
@@ -320,7 +320,7 @@
 							type="text"
 							:value="commentText"
 							placeholder="说点什么…"
-							placeholder-style="color:#6F737A"
+							placeholder-style="color:var(--hg-text-4)"
 							confirm-type="send"
 							@input="onCommentInput"
 							@confirm="sendComment"
@@ -345,8 +345,8 @@
 	import { isLoggedIn, getUser } from '../../common/auth/session.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
-	import { getWindowWidth, getWindowHeight, getStatusBarHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
-	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
+	import { getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import { uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
 	import { probeStreamPortrait } from '../../common/playback/orient.uts'
 	import { HG_REFERER } from '../../common/http/config.uts'
@@ -358,7 +358,10 @@
 	refreshLayout()
 	/** 进度条 / 标题条 / Tab 条；scroll-view 在 App 上需明确像素高才能滚 */
 	const PROG_STRIP_H = 44
-	const HEADER_STRIP_H = 118
+	/** 评分面板展开高度（margin + 内边距 + 星级 + 操作） */
+	const RATE_PANEL_H = 154
+	/** 标题条基础高：padding12 + 标题24 + act(10+68) + tabs(4+44) */
+	const HEADER_STRIP_BASE = 162
 	const CMT_INPUT_H = 56
 	const playerW = ref(getWindowWidth())
 	const playerH = ref(Math.floor(playerW.value * 0.56))
@@ -473,18 +476,18 @@
 		playerW.value = getWindowWidth()
 		playerH.value = Math.floor(playerW.value * 0.56)
 		const winH = getWindowHeight()
-		const statusH = getStatusBarHeight()
-		detailNavStyle.value = 'padding-top:' + statusH + 'px;height:' + (statusH + DETAIL_NAV_H) + 'px;'
+		const safeTop = getSafeTop()
+		detailNavStyle.value = 'padding-top:' + safeTop + 'px;height:' + (safeTop + DETAIL_NAV_H) + 'px;'
 		cmtInputPad = Math.max(12, getSafeBottom())
 		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
 		syncPlayerBoxStyles()
 		if (customFullscreen.value) {
 			return
 		}
-		const rateExtra = showRatePanel.value ? 120 : 0
-		const navH = statusH + DETAIL_NAV_H
+		const headerH = HEADER_STRIP_BASE + (showRatePanel.value ? RATE_PANEL_H : 0)
+		const navH = safeTop + DETAIL_NAV_H
 		const progH = (controlsVisible.value || seeking.value) ? PROG_STRIP_H : 0
-		const panelH = winH - navH - playerH.value - progH - HEADER_STRIP_H - rateExtra
+		const panelH = winH - navH - playerH.value - progH - headerH
 		const panel = panelH > 160 ? panelH : 160
 		bodyPanelStyle.value = 'height:' + panel + 'px'
 		const inputH = bodyTab.value == 2 ? (CMT_INPUT_H + cmtInputPad) : 0
@@ -492,7 +495,6 @@
 		bodyScrollStyle.value = 'height:' + (scrollH > 120 ? scrollH : 120) + 'px'
 		titleFontStyle.value = fontStyle(18)
 	}
-	syncDetailLayout()
 
 	function goBack() {
 		uni.navigateBack()
@@ -529,6 +531,8 @@
 	let lastProgressSaveMs = 0
 	const PROGRESS_SAVE_GAP_MS = 4000
 	const seeking = ref(false)
+	// seeking 声明后再算布局，避免 UTS 无声明提升
+	syncDetailLayout()
 	const seekRatio = ref(0)
 	const PROG_PAD = 16
 	const PROG_THUMB = 12
@@ -539,10 +543,6 @@
 	const seekUiRatio = ref(0)
 	const seekPreviewLeft = ref(0)
 	const seekPreviewTimeText = ref('0:00')
-	const LIVE_SEEK_GAP_MS = 90
-	const LIVE_SEEK_MIN_DT = 0.28
-	let lastLiveSeekMs = 0
-	let lastLiveSeekT = -1
 	let pendingSeekT = -1
 	let liveSeekTimer: number = 0
 
@@ -832,7 +832,6 @@
 	function resetProgress() {
 		clearLiveSeekTimer()
 		pendingSeekT = -1
-		lastLiveSeekT = -1
 		playCurrent.value = 0
 		playDuration.value = 0
 		seeking.value = false
@@ -863,54 +862,6 @@
 		resumeInitialTime.value = saved > 0 ? saved : 0
 		if (saved > 0) {
 			playCurrent.value = saved
-		}
-	}
-
-	function seekPreviewPlayer(t: number) {
-		try {
-			const ctx = uni.createVideoContext('detailSeekPreview')
-			ctx.seek(t)
-			ctx.pause()
-		} catch (_) { }
-	}
-
-	function doLiveSeek(t: number) {
-		lastLiveSeekMs = Date.now()
-		lastLiveSeekT = t
-		pendingSeekT = -1
-		try {
-			const ctx = uni.createVideoContext('detailPlayer')
-			ctx.seek(t)
-		} catch (err) {
-			console.log('[detail] liveSeek ' + err)
-		}
-		seekPreviewPlayer(t)
-	}
-
-	function queueLiveSeek(t: number, force: boolean) {
-		pendingSeekT = t
-		if (force) {
-			clearLiveSeekTimer()
-			doLiveSeek(t)
-			return
-		}
-		const now = Date.now()
-		const dtOk = lastLiveSeekT < 0 || Math.abs(t - lastLiveSeekT) >= LIVE_SEEK_MIN_DT
-		const timeOk = now - lastLiveSeekMs >= LIVE_SEEK_GAP_MS
-		if (dtOk && timeOk) {
-			clearLiveSeekTimer()
-			doLiveSeek(t)
-			return
-		}
-		if (liveSeekTimer == 0) {
-			const wait = Math.max(16, LIVE_SEEK_GAP_MS - (now - lastLiveSeekMs))
-			liveSeekTimer = setTimeout(() => {
-				liveSeekTimer = 0
-				if (!seeking.value || pendingSeekT < 0) {
-					return
-				}
-				doLiveSeek(pendingSeekT)
-			}, wait) as number
 		}
 	}
 
@@ -963,24 +914,14 @@
 		speedGestureActive = false
 		wasPlayingBeforeSeek = videoPlaying.value
 		seeking.value = true
-		lastLiveSeekMs = 0
-		lastLiveSeekT = -1
-		pendingSeekT = -1
 		clearLiveSeekTimer()
+		pendingSeekT = -1
 		const r = ratioFromPageX(touchPageX(e))
 		syncSeekPreviewUi(r)
 		try {
 			const ctx = uni.createVideoContext('detailPlayer')
 			ctx.pause()
 		} catch (_) { }
-		const t0 = r * playDuration.value
-		queueLiveSeek(t0, true)
-		// 预览 video 刚挂载，稍后再 seek 一次才能出帧
-		setTimeout(() => {
-			if (seeking.value) {
-				seekPreviewPlayer(seekUiRatio.value * playDuration.value)
-			}
-		}, 80)
 		haptic('light')
 	}
 
@@ -988,9 +929,8 @@
 		if (!seeking.value) {
 			return
 		}
-		const r = ratioFromPageX(touchPageX(e))
-		syncSeekPreviewUi(r)
-		queueLiveSeek(r * playDuration.value, false)
+		// 拖动只更新 UI，不跟手 seek，避免解码器连跳
+		syncSeekPreviewUi(ratioFromPageX(touchPageX(e)))
 	}
 
 	function onProgEnd(e: UniTouchEvent) {
@@ -1729,6 +1669,8 @@
 	onShow(() => {
 		syncDetailLayout()
 		pageVisible.value = true
+		// 跟主题（自定义顶栏已是页面底色，勿强制影院白图标）
+		enableAppImmersiveEdge(false)
 		// 详情非 Tab 页：收起液态玻璃，避免挡住播放器底部控件
 		try {
 			uninstallLiquidTabBar()
@@ -1779,7 +1721,7 @@
 	.page {
 		flex: 1;
 		flex-direction: column;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.main {
 		flex: 1;
@@ -1793,7 +1735,7 @@
 		justify-content: space-between;
 		padding-left: 8px;
 		padding-right: 12px;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 		flex-shrink: 0;
 	}
 	.detail-nav-back {
@@ -1803,7 +1745,7 @@
 		justify-content: center;
 	}
 	.detail-nav-back-text {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 28px;
 		font-weight: bold;
 		line-height: 44px;
@@ -1811,7 +1753,7 @@
 	.detail-nav-title {
 		flex: 1;
 		text-align: center;
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 16px;
 		font-weight: bold;
 	}
@@ -1825,10 +1767,10 @@
 		padding-left: 16px;
 		padding-right: 16px;
 		padding-top: 12px;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 		border-bottom-width: 1px;
 		border-bottom-style: solid;
-		border-bottom-color: #1E222B;
+		border-bottom-color: var(--hg-border);
 	}
 	.body-tabs {
 		flex-direction: row;
@@ -1838,7 +1780,7 @@
 	}
 	.body-tab {
 		flex: 1;
-		height: 40px;
+		height: 44px;
 		flex-direction: row;
 		align-items: center;
 		justify-content: center;
@@ -1848,33 +1790,40 @@
 	.body-tab-on {
 		border-bottom-width: 2px;
 		border-bottom-style: solid;
-		border-bottom-color: #E8C27A;
+		border-bottom-color: var(--hg-gold);
 	}
 	.body-tab-press { opacity: 0.75; }
 	.body-tab-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 14px;
 		font-weight: bold;
 	}
-	.body-tab-text-on { color: #E8C27A; }
+	.body-tab-text-on { color: var(--hg-gold); }
 	.body-tab-sub {
 		margin-left: 6px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
-	.body-tab-sub-on { color: #E8C27A; }
+	.skel-scroll {
+		flex: 1;
+		background-color: var(--hg-bg-page);
+	}
+	.skel-pad {
+		padding: 16px;
+	}
+	.body-tab-sub-on { color: var(--hg-gold); }
 	.body-panel {
 		width: 100%;
 		flex-direction: column;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.body-scroll {
 		width: 100%;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.state-box { flex: 1; padding-top: 100px; align-items: center; padding-left: 24px; padding-right: 24px; }
-	.state-text { color: #8A8E96; font-size: 14px; text-align: center; }
-	.state-action { margin-top: 12px; color: #E8C27A; font-size: 13px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.player-block {
 		width: 100%;
 		flex-shrink: 0;
@@ -1956,7 +1905,8 @@
 	}
 	.fs-btn-press { opacity: 0.75; }
 	.fs-btn-text {
-		color: #F2F3F5;
+		/* 叠在黑底控件上：固定浅色，不跟浅色主题变深 */
+		color: #FFFFFF;
 		font-size: 12px;
 		font-weight: bold;
 	}
@@ -1978,7 +1928,7 @@
 		z-index: 12;
 	}
 	.speed-badge-text {
-		color: #F2F3F5;
+		color: #FFFFFF;
 		font-size: 13px;
 		font-weight: bold;
 		letter-spacing: 1px;
@@ -2029,16 +1979,9 @@
 		background-color: #1A1C20;
 		position: relative;
 	}
-	.seek-preview-video {
-		position: absolute;
-		left: 0;
-		top: 0;
-		width: 120px;
-		height: 68px;
-	}
 	.seek-preview-time {
 		margin-top: 4px;
-		color: #F2F3F5;
+		color: #FFFFFF;
 		font-size: 11px;
 		background-color: rgba(0, 0, 0, 0.55);
 		padding: 2px 8px;
@@ -2120,45 +2063,69 @@
 	}
 	.info { padding: 12px 16px 8px 16px; }
 	.title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 18px;
 		font-weight: bold;
 		text-overflow: ellipsis;
 	}
-	.meta { margin-top: 6px; color: #8A8E96; font-size: 12px; }
-	.author-link { color: #E8C27A; margin-top: 8px; }
+	.meta { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; }
+	.author-link { color: var(--hg-gold); margin-top: 8px; }
 	.act-row {
 		flex-direction: row;
-		margin-top: 10px;
+		justify-content: space-around;
+		align-items: center;
+		margin-top: 12px;
+		padding-top: 4px;
+		padding-bottom: 2px;
 	}
 	.act {
 		flex: 1;
-		margin-right: 8px;
-		height: 40px;
-		border-radius: 10px;
 		align-items: center;
 		justify-content: center;
-		background-color: #1A1D26;
-		border-width: 1px;
-		border-style: solid;
-		border-color: #2A2E38;
+		min-height: 68px;
 	}
 	.act-last { margin-right: 0; }
-	.act-hover { background-color: #22262F; }
-	.act-on {
-		background-color: #2A261C;
-		border-color: #E8C27A;
+	.act-hover { opacity: 0.82; }
+	.act-mark {
+		width: 44px;
+		height: 44px;
+		border-radius: 22px;
+		background-color: var(--hg-surface);
+		border-width: 1px;
+		border-style: solid;
+		border-color: var(--hg-border);
+		align-items: center;
+		justify-content: center;
 	}
-	.act-text { color: #C8CCD3; font-size: 12px; font-weight: bold; }
-	.act-text-on { color: #E8C27A; }
+	.act-mark-like {
+		background-color: var(--hg-like-bg);
+		border-color: var(--hg-like-border);
+	}
+	.act-mark-star {
+		background-color: var(--hg-star-bg);
+		border-color: var(--hg-star-border);
+	}
+	.act-icon {
+		color: var(--hg-text-2);
+		font-size: 22px;
+		text-align: center;
+	}
+	.act-icon-like { color: #FF5A6B; }
+	.act-icon-star { color: var(--hg-gold); }
+	.act-text {
+		margin-top: 6px;
+		color: var(--hg-text-3);
+		font-size: 11px;
+	}
+	.act-text-on { color: var(--hg-gold); }
 	.rate-panel {
 		margin-top: 10px;
 		padding: 14px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 		opacity: 0;
 		transform: translateY(-6px);
 		transition-property: all;
@@ -2169,32 +2136,32 @@
 		opacity: 1;
 		transform: translateY(0px);
 	}
-	.rate-hint { color: #8A8E96; font-size: 12px; margin-bottom: 12px; }
+	.rate-hint { color: var(--hg-text-3); font-size: 12px; margin-bottom: 12px; }
 	.rate-stars { flex-direction: row; justify-content: space-between; padding: 0 12px; }
-	.rate-star { color: #3A3E48; font-size: 30px; }
-	.rate-star-on { color: #E8C27A; }
+	.rate-star { color: var(--hg-border); font-size: 30px; }
+	.rate-star-on { color: var(--hg-gold); }
 	.rate-actions {
 		flex-direction: row; justify-content: flex-end;
 		margin-top: 16px; align-items: center;
 	}
-	.rate-cancel { color: #8A8E96; font-size: 14px; margin-right: 16px; padding: 8px; }
+	.rate-cancel { color: var(--hg-text-3); font-size: 14px; margin-right: 16px; padding: 8px; }
 	.rate-ok {
-		height: 34px;
-		padding-left: 18px;
-		padding-right: 18px;
-		background-color: #E8C27A;
-		border-radius: 8px;
+		height: 44px;
+		padding-left: 20px;
+		padding-right: 20px;
+		background-color: var(--hg-gold);
+		border-radius: 10px;
 		align-items: center;
 		justify-content: center;
 	}
-	.rate-ok-text { color: #1A1208; font-size: 14px; font-weight: bold; }
+	.rate-ok-text { color: var(--hg-on-gold); font-size: 14px; font-weight: bold; }
 	.tags { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
 	.tag {
-		background-color: #1A1D26; color: #C8CCD3; font-size: 11px;
+		background-color: var(--hg-surface); color: var(--hg-text-2); font-size: 11px;
 		padding: 5px 10px; border-radius: 6px; margin-right: 6px; margin-bottom: 6px;
 	}
-	.desc { margin-top: 12px; color: #C8CCD3; font-size: 13px; text-overflow: ellipsis; }
-	.desc-toggle { margin-top: 6px; color: #E8C27A; font-size: 12px; }
+	.desc { margin-top: 12px; color: var(--hg-text-2); font-size: 13px; text-overflow: ellipsis; }
+	.desc-toggle { margin-top: 6px; color: var(--hg-gold); font-size: 14px; padding: 8px 0; }
 	.block { padding: 4px 16px 8px 16px; }
 	.ep-head {
 		flex-direction: row;
@@ -2205,38 +2172,38 @@
 	}
 	.ep-single-tip {
 		margin-top: 14px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 	.block-title {
-		color: #F2F3F5; font-size: 16px; font-weight: bold;
+		color: var(--hg-text); font-size: 16px; font-weight: bold;
 	}
 	.ep-head-sub {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 	}
 	.ep-grid { flex-direction: row; flex-wrap: wrap; }
 	.ep-item {
-		width: 52px; height: 40px; margin-right: 8px; margin-bottom: 8px; border-radius: 8px;
-		background-color: #1A1D26; align-items: center; justify-content: center;
+		width: 56px; height: 44px; margin-right: 8px; margin-bottom: 8px; border-radius: 8px;
+		background-color: var(--hg-surface); align-items: center; justify-content: center;
 	}
-	.ep-active { background-color: #E8C27A; }
+	.ep-active { background-color: var(--hg-gold); }
 	.ep-locked {
-		background-color: #16181F;
+		background-color: var(--hg-surface);
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
-	.ep-text { color: #F2F3F5; font-size: 13px; }
-	.ep-text-locked { color: #6F737A; font-size: 11px; }
-	.ep-text-on { color: #1A1208; font-weight: bold; }
-	.rel-row { height: 210px; flex-direction: row; }
+	.ep-text { color: var(--hg-text); font-size: 13px; }
+	.ep-text-locked { color: var(--hg-text-3); font-size: 11px; }
+	.ep-text-on { color: var(--hg-on-gold); font-weight: bold; }
+	.rel-row { height: 248px; flex-direction: row; }
 	.bottom-space { height: 32px; }
 	.cmt-head {
 		padding: 12px 16px 4px 16px;
 	}
 	.cmt-head-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 	.cmt-foot {
@@ -2245,7 +2212,7 @@
 		align-items: center;
 	}
 	.cmt-foot-text {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 	.cmt-empty {
@@ -2253,18 +2220,18 @@
 		align-items: center;
 	}
 	.cmt-empty-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 	.cmt-item {
 		padding: 12px 16px;
 		border-bottom-width: 1px;
 		border-bottom-style: solid;
-		border-bottom-color: #1E222B;
+		border-bottom-color: var(--hg-border);
 	}
-	.cmt-user { color: #E8C27A; font-size: 12px; }
-	.cmt-text { margin-top: 6px; color: #C8CCD3; font-size: 14px; }
-	.cmt-time { margin-top: 6px; color: #6F737A; font-size: 11px; }
+	.cmt-user { color: var(--hg-gold); font-size: 12px; }
+	.cmt-text { margin-top: 6px; color: var(--hg-text-2); font-size: 14px; }
+	.cmt-time { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; }
 	.cmt-scroll-pad { height: 16px; }
 	.cmt-input-row {
 		flex-shrink: 0;
@@ -2275,80 +2242,43 @@
 		padding-top: 10px;
 		border-top-width: 1px;
 		border-top-style: solid;
-		border-top-color: #2A2E38;
-		background-color: #161920;
+		border-top-color: var(--hg-border);
+		background-color: var(--hg-surface);
 	}
 	.cmt-input {
 		flex: 1;
-		height: 40px;
+		height: 44px;
 		padding-left: 12px;
 		padding-right: 12px;
-		border-radius: 20px;
-		background-color: #22262F;
-		color: #F2F3F5;
-		font-size: 14px;
+		border-radius: 22px;
+		background-color: var(--hg-surface-2);
+		color: var(--hg-text);
+		font-size: 15px;
 	}
 	.cmt-send {
 		margin-left: 10px;
-		padding-left: 14px;
-		padding-right: 14px;
-		height: 36px;
-		border-radius: 18px;
-		background-color: #E8C27A;
+		padding-left: 16px;
+		padding-right: 16px;
+		height: 44px;
+		border-radius: 22px;
+		background-color: var(--hg-gold);
 		align-items: center;
 		justify-content: center;
 	}
 	.cmt-send-press { opacity: 0.8; }
 	.cmt-send-text {
-		color: #1A1208;
-		font-size: 13px;
+		color: var(--hg-on-gold);
+		font-size: 15px;
 		font-weight: bold;
-	}
-
-	/* #ifdef APP-IOS */
-	.act {
-		height: 44px;
-		border-radius: 12px;
-	}
-	.act-text {
-		font-size: 14px;
 	}
 	.rate-cancel {
 		padding: 12px;
 		min-width: 44px;
 		text-align: center;
 	}
-	.rate-ok {
-		height: 44px;
-		padding-left: 20px;
-		padding-right: 20px;
-		border-radius: 10px;
-	}
 	.tag {
 		font-size: 13px;
 		padding: 10px 12px;
 		border-radius: 8px;
 	}
-	.desc-toggle {
-		font-size: 15px;
-		padding: 8px 0;
-	}
-	.ep-item {
-		width: 56px;
-		height: 44px;
-		border-radius: 10px;
-	}
-	.cmt-input {
-		height: 44px;
-		font-size: 16px;
-	}
-	.cmt-send {
-		height: 40px;
-		padding-left: 16px;
-		padding-right: 16px;
-	}
-	.cmt-send-text {
-		font-size: 15px;
-	}
-	/* #endif */
 </style>

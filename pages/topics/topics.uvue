@@ -85,24 +85,24 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 14px 16px 28px 16px; }
 	.state-box { padding-top: 72px; align-items: center; }
-	.state-text { color: #8A8E96; font-size: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.card {
 		flex-direction: row;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 		padding: 12px;
 		margin-bottom: 12px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
-	.card-hover { background-color: #22262F; }
+	.card-hover { background-color: var(--hg-surface-2); }
 	.meta { flex: 1; margin-left: 12px; justify-content: center; }
-	.title { color: #F2F3F5; font-size: 15px; font-weight: bold; text-overflow: ellipsis; }
-	.sub { margin-top: 6px; color: #E8C27A; font-size: 12px; }
-	.intro { margin-top: 4px; color: #8A8E96; font-size: 12px; text-overflow: ellipsis; }
-	.footer { text-align: center; color: #6F737A; font-size: 12px; padding: 10px; }
+	.title { color: var(--hg-text); font-size: 15px; font-weight: bold; text-overflow: ellipsis; }
+	.sub { margin-top: 6px; color: var(--hg-gold); font-size: 12px; }
+	.intro { margin-top: 4px; color: var(--hg-text-3); font-size: 12px; text-overflow: ellipsis; }
+	.footer { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 10px; }
 </style>

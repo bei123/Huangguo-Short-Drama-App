@@ -1,9 +1,15 @@
 <template>
 	<view class="page">
 		<view class="tabs">
-			<text class="tab" :class="mode == 'recommend' ? 'tab-on' : ''" @click="switchMode('recommend')">推荐</text>
-			<text class="tab" :class="mode == 'today' ? 'tab-on' : ''" @click="switchMode('today')">今日</text>
-			<text class="tab" :class="mode == 'following' ? 'tab-on' : ''" @click="switchMode('following')">关注</text>
+			<view class="tab-hit" :class="mode == 'recommend' ? 'tab-hit-on' : ''" @click="switchMode('recommend')">
+				<text class="tab" :class="mode == 'recommend' ? 'tab-on' : ''">推荐</text>
+			</view>
+			<view class="tab-hit" :class="mode == 'today' ? 'tab-hit-on' : ''" @click="switchMode('today')">
+				<text class="tab" :class="mode == 'today' ? 'tab-on' : ''">今日</text>
+			</view>
+			<view class="tab-hit" :class="mode == 'following' ? 'tab-hit-on' : ''" @click="switchMode('following')">
+				<text class="tab" :class="mode == 'following' ? 'tab-on' : ''">关注</text>
+			</view>
 		</view>
 		<!-- #ifdef APP -->
 		<scroll-view class="body" direction="vertical" @scrolltolower="loadMore">
@@ -11,10 +17,15 @@
 			<view class="body-inner">
 				<view v-if="loading && items.length == 0" class="state-box">
 					<text class="state-text">加载中…</text>
+					<hg-skeleton kind="home"></hg-skeleton>
 				</view>
-				<hg-empty v-else-if="items.length == 0" mark="流" title="暂无内容"></hg-empty>
+				<view v-else-if="loadError.length > 0 && items.length == 0" class="state-box" @click="reload">
+					<text class="state-text">{{loadError}}</text>
+					<text class="state-action">点击重试</text>
+				</view>
+				<hg-empty v-else-if="items.length == 0" mark="流" title="暂无内容" desc="换个 Tab 试试，或稍后再来"></hg-empty>
 				<view v-else class="grid">
-					<view v-for="item in items" :key="item.id" class="grid-card">
+					<view v-for="item in items" :key="item.id" class="grid-card" :style="cardStyle">
 						<hg-video-card
 							:id="item.id"
 							:title="item.title"
@@ -40,16 +51,29 @@
 	import { fetchFeedRecommend, fetchFeedToday, fetchFollowingVideos } from '../../common/api/content.uts'
 	import { VideoCard } from '../../common/models/video.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { gridCardSize, refreshLayout } from '../../common/ui/layout.uts'
 
+	refreshLayout()
 	const mode = ref('recommend')
 	const items = ref<VideoCard[]>([] as VideoCard[])
 	const loading = ref(true)
 	const loadingMore = ref(false)
+	const loadError = ref('')
 	const page = ref(1)
 	const pages = ref(1)
-	const winW = uni.getWindowInfo().windowWidth
-	const cardW = Math.floor((winW - 32 - 16) / 3)
-	const cardH = Math.floor(cardW * 1.36)
+	// 3:4 封面：高/宽 = 4/3
+	const size0 = gridCardSize(16, 8, 4.0 / 3.0)
+	const cardW = ref(size0[0])
+	const cardH = ref(size0[1])
+	const cardStyle = ref('width:' + size0[0] + 'px')
+
+	function syncGrid() {
+		refreshLayout()
+		const size = gridCardSize(16, 8, 4.0 / 3.0)
+		cardW.value = size[0]
+		cardH.value = size[1]
+		cardStyle.value = 'width:' + size[0] + 'px'
+	}
 
 	async function loadPage(p: number): Promise<VideoCard[]> {
 		if (mode.value == 'today') {
@@ -72,10 +96,12 @@
 
 	async function reload() {
 		loading.value = true
+		loadError.value = ''
 		items.value = [] as VideoCard[]
 		try {
 			items.value = await loadPage(1)
 		} catch (e) {
+			loadError.value = '加载失败，点击重试'
 			console.log('[feed] ' + e)
 			uni.showToast({ title: '' + e, icon: 'none' })
 		} finally {
@@ -109,19 +135,43 @@
 		reload()
 	}
 
-	onLoad(() => { reload() })
+	onLoad(() => {
+		syncGrid()
+		reload()
+	})
+
+	onShow(() => {
+		syncGrid()
+	})
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
-	.tabs { flex-direction: row; padding: 12px 16px; }
-	.tab { color: #8A8E96; font-size: 15px; margin-right: 20px; }
-	.tab-on { color: #E8C27A; font-weight: bold; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
+	.tabs {
+		flex-direction: row;
+		padding: 8px 8px 4px 8px;
+		align-items: center;
+	}
+	.tab-hit {
+		min-height: 44px;
+		padding-left: 12px;
+		padding-right: 12px;
+		justify-content: center;
+		margin-right: 4px;
+	}
+	.tab-hit-on {
+		border-bottom-width: 2px;
+		border-bottom-style: solid;
+		border-bottom-color: var(--hg-gold);
+	}
+	.tab { color: var(--hg-text-3); font-size: 15px; }
+	.tab-on { color: var(--hg-gold); font-weight: bold; }
 	.body { flex: 1; }
 	.body-inner { padding: 0 16px 24px 16px; }
-	.state-box { padding-top: 60px; align-items: center; }
-	.state-text { color: #8A8E96; font-size: 14px; }
+	.state-box { padding-top: 40px; align-items: center; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
-	.grid-card { width: 31%; margin-bottom: 16px; }
-	.footer { text-align: center; color: #6F737A; font-size: 12px; padding: 10px; }
+	.grid-card { margin-bottom: 16px; }
+	.footer { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 10px; }
 </style>

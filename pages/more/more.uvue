@@ -86,15 +86,15 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.page-inner { padding: 16px 14px 30px 14px; }
-	.brand { color: #e8c27a; font-size: 24px; font-weight: bold; margin-bottom: 16px; }
-	.section { color: #f2f2f2; font-size: 15px; font-weight: bold; margin-top: 18px; margin-bottom: 8px; }
+	.brand { color: var(--hg-gold); font-size: 24px; font-weight: bold; margin-bottom: 16px; }
+	.section { color: var(--hg-text); font-size: 15px; font-weight: bold; margin-top: 18px; margin-bottom: 8px; }
 	.menu-item {
-		background-color: #1c1f27; border-radius: 8px; padding: 14px;
+		background-color: var(--hg-surface); border-radius: 8px; padding: 14px;
 		margin-bottom: 8px;
 	}
-	.menu-text { color: #e8eaed; font-size: 14px; }
-	.contact { color: #b0b4bc; font-size: 13px; margin-bottom: 4px; }
-	.faq { color: #8a8e96; font-size: 12px; margin-bottom: 8px; }
+	.menu-text { color: var(--hg-text); font-size: 14px; }
+	.contact { color: var(--hg-text-2); font-size: 13px; margin-bottom: 4px; }
+	.faq { color: var(--hg-text-3); font-size: 12px; margin-bottom: 8px; }
 </style>

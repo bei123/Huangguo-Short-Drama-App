@@ -3,7 +3,7 @@
 	<scroll-view class="page" direction="vertical">
 	<!-- #endif -->
 		<view class="page-inner" :style="pagePadStyle">
-			<!-- #ifdef APP-IOS -->
+			<!-- #ifdef APP -->
 			<view class="status-spacer" :style="statusSpacerStyle"></view>
 			<!-- #endif -->
 
@@ -113,7 +113,7 @@
 <script setup lang="uts">
 	import { fetchCategories } from '../../common/api/huangguo.uts'
 	import { CategoryItem } from '../../common/models/video.uts'
-	import { installLiquidTabBar, syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
+	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
 	import { refreshLayout, pagePadBottomStyle, makeStatusSpacerStyle } from '../../common/ui/layout.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { ensureEndpointReady, isProbeDone } from '../../common/http/endpoint-probe.uts'
@@ -216,7 +216,6 @@
 	onShow(() => {
 		syncLayoutStyles()
 		try {
-			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/category/category')
 		} catch (_) { }
 	})
@@ -225,11 +224,15 @@
 <style>
 	.page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 
 	.page-inner {
 		padding: 12px 16px;
+	}
+
+	.status-spacer {
+		width: 100%;
 	}
 
 	.hero {
@@ -237,15 +240,15 @@
 	}
 
 	.page-title {
-		color: #E8C27A;
-		font-size: 26px;
+		color: var(--hg-gold);
+		font-size: 28px;
 		font-weight: bold;
 	}
 
 	.page-desc {
 		margin-top: 6px;
-		color: #8A8E96;
-		font-size: 13px;
+		color: var(--hg-text-3);
+		font-size: 14px;
 	}
 
 	.rank-strip {
@@ -256,9 +259,9 @@
 	.rank-cell {
 		flex: 1;
 		border-radius: 14px;
-		padding: 14px 10px;
+		padding: 16px 12px;
 		margin-right: 8px;
-		min-height: 88px;
+		min-height: 96px;
 		justify-content: flex-end;
 	}
 
@@ -267,24 +270,24 @@
 	}
 
 	.rank-hot {
-		background-color: #2A2218;
+		background-color: var(--hg-star-bg);
 		border-width: 1px;
 		border-style: solid;
-		border-color: #4A3A22;
+		border-color: var(--hg-star-border);
 	}
 
 	.rank-rec {
-		background-color: #1A2230;
+		background-color: var(--hg-rec-bg);
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A3848;
+		border-color: var(--hg-rec-border);
 	}
 
 	.rank-pot {
-		background-color: #1C2620;
+		background-color: var(--hg-pot-bg);
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A4034;
+		border-color: var(--hg-pot-border);
 	}
 
 	.rank-press {
@@ -298,23 +301,23 @@
 	}
 
 	.rank-name {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 		font-weight: bold;
 	}
 
 	.rank-hint {
 		margin-top: 4px;
-		color: #A09070;
-		font-size: 11px;
+		color: var(--hg-hint-hot);
+		font-size: 12px;
 	}
 
 	.rank-hint-rec {
-		color: #7A9EC8;
+		color: var(--hg-hint-rec);
 	}
 
 	.rank-hint-pot {
-		color: #7AC8A0;
+		color: var(--hg-hint-pot);
 	}
 
 	.section-head {
@@ -329,13 +332,13 @@
 	}
 
 	.section-title {
-		color: #F2F3F5;
-		font-size: 16px;
+		color: var(--hg-text);
+		font-size: 17px;
 		font-weight: bold;
 	}
 
 	.section-sub {
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 
@@ -346,30 +349,31 @@
 	.cate-chip {
 		flex-direction: row;
 		align-items: center;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
-		padding: 12px 12px;
+		padding: 14px 14px;
+		min-height: 44px;
 		margin-bottom: 8px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #242830;
+		border-color: var(--hg-border);
 	}
 
-	.cate-tone-0 { border-left-width: 3px; border-left-color: #E8C27A; }
+	.cate-tone-0 { border-left-width: 3px; border-left-color: var(--hg-gold); }
 	.cate-tone-1 { border-left-width: 3px; border-left-color: #7A9EC8; }
 	.cate-tone-2 { border-left-width: 3px; border-left-color: #C89A7A; }
 	.cate-tone-3 { border-left-width: 3px; border-left-color: #7AC8A0; }
 	.cate-tone-4 { border-left-width: 3px; border-left-color: #B07AC8; }
 
 	.cate-press {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 
 	.cate-mark {
 		width: 36px;
 		height: 36px;
 		border-radius: 10px;
-		background-color: #242830;
+		background-color: var(--hg-surface-2);
 		align-items: center;
 		justify-content: center;
 		margin-right: 12px;
@@ -382,13 +386,13 @@
 
 	.cate-name {
 		flex: 1;
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 		font-weight: bold;
 	}
 
 	.cate-go {
-		color: #5A5E66;
+		color: var(--hg-text-3);
 		font-size: 18px;
 		margin-left: 8px;
 	}
@@ -403,12 +407,13 @@
 		width: 48%;
 		margin-right: 4%;
 		margin-bottom: 10px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
-		padding: 14px 12px;
+		padding: 16px 14px;
+		min-height: 44px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #242830;
+		border-color: var(--hg-border);
 	}
 
 	.channel-even {
@@ -416,7 +421,7 @@
 	}
 
 	.channel-press {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 
 	.channel-icon {
@@ -426,15 +431,15 @@
 	}
 
 	.channel-name {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 14px;
 		font-weight: bold;
 	}
 
 	.channel-desc {
 		margin-top: 4px;
-		color: #6F737A;
-		font-size: 11px;
+		color: var(--hg-text-3);
+		font-size: 12px;
 	}
 
 	.state-box {
@@ -445,40 +450,14 @@
 	}
 
 	.state-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 
 	.state-action {
 		margin-top: 8px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 	}
 
-	/* #ifdef APP-IOS */
-	.status-spacer {
-		width: 100%;
-	}
-	.page-title {
-		font-size: 28px;
-	}
-	.page-desc {
-		font-size: 15px;
-	}
-	.section-title {
-		font-size: 17px;
-	}
-	.rank-cell {
-		min-height: 96px;
-		padding: 16px 12px;
-	}
-	.cate-chip {
-		min-height: 44px;
-		padding: 14px 14px;
-	}
-	.channel {
-		padding: 16px 14px;
-		min-height: 44px;
-	}
-	/* #endif */
 </style>

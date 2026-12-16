@@ -11,9 +11,9 @@
 				<text class="tab" :class="mode == 'register' ? 'tab-on' : ''" @click="mode = 'register'">注册</text>
 			</view>
 
-			<input class="input" type="text" :value="username" placeholder="账号" placeholder-style="color:#6F737A" @input="onUser" />
-			<input class="input" type="password" :value="password" placeholder="密码" placeholder-style="color:#6F737A" @input="onPwd" />
-			<input v-if="mode == 'register'" class="input" type="password" :value="confirm" placeholder="确认密码" placeholder-style="color:#6F737A" @input="onConfirm" />
+			<input class="input" type="text" :value="username" placeholder="账号" placeholder-style="color:var(--hg-text-4)" @input="onUser" />
+			<input class="input" type="password" :value="password" placeholder="密码" placeholder-style="color:var(--hg-text-4)" @input="onPwd" />
+			<input v-if="mode == 'register'" class="input" type="password" :value="confirm" placeholder="确认密码" placeholder-style="color:var(--hg-text-4)" @input="onConfirm" />
 
 			<view class="btn" hover-class="btn-hover" @click="submit">
 				<text class="btn-text">{{busy ? '请稍候…' : (mode == 'login' ? '登录' : '注册并登录')}}</text>
@@ -82,13 +82,13 @@
 <style>
 	.page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.page-inner {
 		padding: 48px 24px 32px 24px;
 	}
 	.brand {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 32px;
 		font-weight: bold;
 		letter-spacing: 1px;
@@ -96,7 +96,7 @@
 	.hint {
 		margin-top: 8px;
 		margin-bottom: 28px;
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 	.tabs {
@@ -104,36 +104,38 @@
 		margin-bottom: 18px;
 	}
 	.tab {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 16px;
 		margin-right: 22px;
-		padding-bottom: 8px;
+		padding-top: 10px;
+		padding-bottom: 10px;
+		min-height: 44px;
 	}
 	.tab-on {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-weight: bold;
 		border-bottom-width: 2px;
-		border-bottom-color: #E8C27A;
+		border-bottom-color: var(--hg-gold);
 		border-bottom-style: solid;
 	}
 	.input {
 		height: 46px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 10px;
 		padding-left: 14px;
 		padding-right: 14px;
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 		margin-bottom: 12px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.btn {
 		margin-top: 12px;
 		height: 46px;
 		border-radius: 10px;
-		background-color: #E8C27A;
+		background-color: var(--hg-gold);
 		align-items: center;
 		justify-content: center;
 	}
@@ -141,13 +143,13 @@
 		opacity: 0.9;
 	}
 	.btn-text {
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 16px;
 		font-weight: bold;
 	}
 	.err {
 		margin-top: 14px;
-		color: #E07070;
+		color: var(--hg-danger);
 		font-size: 13px;
 	}
 

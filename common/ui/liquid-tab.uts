@@ -1,5 +1,21 @@
-import { showLiquidTabBar, hideLiquidTabBar, setLiquidTabIndex } from '@/uni_modules/hg-liquid-glass'
+import { showLiquidTabBar, hideLiquidTabBar, setLiquidTabIndex, enableImmersiveEdge } from '@/uni_modules/hg-liquid-glass'
 import { USE_NATIVE_GLASS } from './glass-config.uts'
+import { resolveIsDark } from './theme.uts'
+
+/**
+ * 全局沉浸：透明系统栏，露出手势小白条（Android 需自定义基座）
+ * @param cinema 影院页（刷剧等）强制深色底 + 浅色系统栏图标
+ */
+export function enableAppImmersiveEdge(cinema: boolean = false): void {
+	// #ifdef APP-ANDROID || APP-IOS
+	try {
+		const lightChrome = cinema ? false : !resolveIsDark()
+		enableImmersiveEdge(lightChrome)
+	} catch (e) {
+		console.log('[liquid-tab] immersive ' + e)
+	}
+	// #endif
+}
 
 const TAB_URLS = [
 	'/pages/home/home',
@@ -46,6 +62,7 @@ export function installLiquidTabBar(): void {
 	}
 
 	hideSystemTabBar()
+	enableAppImmersiveEdge(false)
 
 	showLiquidTabBar((index: number): void => {
 		const i = Math.floor(index)

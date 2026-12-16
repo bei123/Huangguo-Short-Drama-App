@@ -27,6 +27,57 @@
 </script>
 
 <style>
+
+	/* 组件隔离时自带主题变量，避免 var() 空值 */
+	@media (prefers-color-scheme: dark) {
+		.empty {
+			--hg-bg: #0E1015;
+			--hg-bg-page: #12141a;
+			--hg-surface: #1A1D26;
+			--hg-surface-2: #22262F;
+			--hg-border: #2A2E38;
+			--hg-gold: #E8C27A;
+			--hg-gold-dim: #C4A36A;
+			--hg-on-gold: #1A1208;
+			--hg-text: #F2F3F5;
+			--hg-text-2: #C8CCD3;
+			--hg-text-3: #8A8E96;
+			--hg-text-4: #6F737A;
+			--hg-danger: #E07070;
+			--hg-chip-soft: #171A22;
+			--hg-skel: #22262F;
+			--hg-overlay-on-cover: rgba(14, 16, 21, 0.7);
+			--hg-like-bg: #2A181A;
+			--hg-like-border: #5A2A32;
+			--hg-star-bg: #2A2218;
+			--hg-star-border: #4A3A22;
+		}
+	}
+	@media (prefers-color-scheme: light) {
+		.empty {
+			--hg-bg: #EEF0F3;
+			--hg-bg-page: #F5F6F8;
+			--hg-surface: #FFFFFF;
+			--hg-surface-2: #EEF0F3;
+			--hg-border: #D5DAE3;
+			--hg-gold: #8B6914;
+			--hg-gold-dim: #6F5410;
+			--hg-on-gold: #FFFFFF;
+			--hg-text: #12141A;
+			--hg-text-2: #3A3F4B;
+			--hg-text-3: #5C6370;
+			--hg-text-4: #8A919C;
+			--hg-danger: #C62828;
+			--hg-chip-soft: #EEF0F3;
+			--hg-skel: #E4E7ED;
+			--hg-overlay-on-cover: rgba(18, 20, 26, 0.55);
+			--hg-like-bg: #F7ECEC;
+			--hg-like-border: #E8C8C8;
+			--hg-star-bg: #F7F0E4;
+			--hg-star-border: #E2D2B0;
+		}
+	}
+
 	.empty {
 		padding-top: 72px;
 		padding-bottom: 40px;
@@ -39,57 +90,45 @@
 		width: 56px;
 		height: 56px;
 		border-radius: 16px;
-		background-color: #2A261C;
+		background-color: var(--hg-chip-soft);
 		align-items: center;
 		justify-content: center;
 		margin-bottom: 16px;
 	}
 
 	.empty-mark-text {
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 22px;
 		font-weight: bold;
 	}
 
 	.empty-title {
-		color: #C8CCD3;
+		color: var(--hg-text-2);
 		font-size: 15px;
 		text-align: center;
 	}
 
 	.empty-desc {
 		margin-top: 8px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 13px;
 		text-align: center;
 	}
 
 	.empty-btn {
 		margin-top: 18px;
-		height: 36px;
-		padding-left: 18px;
-		padding-right: 18px;
-		background-color: #E8C27A;
-		border-radius: 10px;
+		height: 44px;
+		padding-left: 20px;
+		padding-right: 20px;
+		background-color: var(--hg-gold);
+		border-radius: 12px;
 		align-items: center;
 		justify-content: center;
 	}
 
 	.empty-btn-text {
-		color: #1A1208;
-		font-size: 13px;
+		color: var(--hg-on-gold);
+		font-size: 15px;
 		font-weight: bold;
 	}
-
-	/* #ifdef APP-IOS */
-	.empty-btn {
-		height: 44px;
-		padding-left: 20px;
-		padding-right: 20px;
-		border-radius: 12px;
-	}
-	.empty-btn-text {
-		font-size: 15px;
-	}
-	/* #endif */
 </style>

@@ -7,9 +7,16 @@ import UIKit
 	private let titles = ["首页", "发现", "刷", "搜索", "我的"]
 	private let iconNames = ["hg_tab_home", "hg_tab_cate", "hg_tab_swipe", "hg_tab_search", "hg_tab_mine"]
 	private let activeIconNames = ["hg_tab_home_active", "hg_tab_cate_active", "hg_tab_swipe_active", "hg_tab_search_active", "hg_tab_mine_active"]
-	/// 黄果香槟金（对应 Music 选中蓝）
-	private let accent = UIColor(red: 232 / 255, green: 194 / 255, blue: 122 / 255, alpha: 1)
-	private let idle = UIColor(white: 0.72, alpha: 1)
+	/// 深色主题：香槟金 + 浅灰未选中
+	private let accentDark = UIColor(red: 232 / 255, green: 194 / 255, blue: 122 / 255, alpha: 1)
+	private let idleDark = UIColor(white: 0.72, alpha: 1)
+	/// 浅色主题：加深金 + 深灰未选中（避免白图标融进浅底）
+	private let accentLight = UIColor(red: 139 / 255, green: 105 / 255, blue: 20 / 255, alpha: 1)
+	private let idleLight = UIColor(red: 70 / 255, green: 74 / 255, blue: 84 / 255, alpha: 1)
+
+	private var lightChrome = false
+	private var accent: UIColor { lightChrome ? accentLight : accentDark }
+	private var idle: UIColor { lightChrome ? idleLight : idleDark }
 
 	private weak var container: UIView?
 	private var items: [TabItemView] = []
@@ -17,6 +24,15 @@ import UIKit
 	private var suppressCallback = false
 	private var onSelect: ((Int) -> Void)?
 	private var attachAttempts = 0
+
+	@objc public func setLightChrome(_ light: Bool) {
+		DispatchQueue.main.async {
+			self.lightChrome = light
+			for item in self.items {
+				item.updateColors(accent: self.accent, idle: self.idle)
+			}
+		}
+	}
 
 	@objc public func show(_ onSelect: @escaping (Int) -> Void) {
 		self.onSelect = onSelect
@@ -227,9 +243,15 @@ private final class TabItemView: UIControl {
 	private let titleLabel = UILabel()
 	private let idleImage: UIImage?
 	private let activeImage: UIImage?
-	private let accent: UIColor
-	private let idle: UIColor
+	private var accent: UIColor
+	private var idle: UIColor
 	private var isItemSelected = false
+
+	func updateColors(accent: UIColor, idle: UIColor) {
+		self.accent = accent
+		self.idle = idle
+		setSelected(isItemSelected, animated: false)
+	}
 
 	init(title: String, idleImage: UIImage?, activeImage: UIImage?, accent: UIColor, idle: UIColor) {
 		self.idleImage = idleImage

@@ -1,30 +1,36 @@
 <script setup>
-	import { installLiquidTabBar } from './common/ui/liquid-tab.uts'
+	import { installLiquidTabBar, enableAppImmersiveEdge } from './common/ui/liquid-tab.uts'
 	import { refreshLayout } from './common/ui/layout.uts'
 	import { refreshTypeScale } from './common/ui/type-scale.uts'
 	import { selectFastestEndpoint } from './common/http/endpoint-probe.uts'
 	import { refreshCoverHosts } from './common/crypto/image.uts'
 	import { checkAppUpdate } from './common/app/update.uts'
 	import { warmFeedRecommend } from './common/playback/feed-prefetch.uts'
+	import { initTheme, onThemeChange } from './common/ui/theme.uts'
 	// #ifdef APP-ANDROID || APP-HARMONY
 	let firstBackTime = 0
 	// #endif
 
 	onLaunch(() => {
 		console.log('[app] launch Huangguo Short Drama')
+		initTheme()
+		onThemeChange(() => {
+			enableAppImmersiveEdge(false)
+		})
+		// 尽早 edge-to-edge，透明导航栏露出手势小白条
+		enableAppImmersiveEdge(false)
 		refreshLayout()
 		refreshTypeScale()
 		// 启动即探测线路，首页/刷短剧可更早放行
 		selectFastestEndpoint()
 		// 线路就绪后预取刷剧首屏，进 Tab 少等一轮
 		warmFeedRecommend()
-		// 图床跟站点 /api/site/config → webp，强制刷新一次
-		refreshCoverHosts(true)
+		// 模块加载已按 TTL 拉过图床；此处不强制，避免冷启动打两次站点
+		refreshCoverHosts(false)
 		setTimeout(() => {
 			checkAppUpdate(false)
 		}, 1600)
-		// 各 tab 页 onShow 也会 install；此处再补一次，确保 UTS 回调挂上
-		// 冷启动 WindowInsets 较晚：多补一两次，纠正底栏悬浮过高
+		// 冷启动 WindowInsets 较晚：装一次底栏，再延迟校正一次即可
 		// #ifdef APP-IOS
 		const delay = 600
 		// #endif
@@ -33,6 +39,7 @@
 		// #endif
 		const mountTab = () => {
 			try {
+				enableAppImmersiveEdge(false)
 				refreshLayout()
 				installLiquidTabBar()
 			} catch (e) {
@@ -40,20 +47,16 @@
 			}
 		}
 		setTimeout(mountTab, delay)
-		setTimeout(mountTab, delay + 500)
-		setTimeout(mountTab, delay + 1200)
+		setTimeout(mountTab, delay + 800)
 	})
 
 	onAppShow(() => {
 		console.log('[app] show')
-		// 分屏/旋转/改字号后回到前台：重算安全区与字号，并校正液态 Tab 底边距
+		enableAppImmersiveEdge(false)
+		// 分屏/旋转/改字号后回到前台：重算安全区与字号
 		refreshLayout()
 		refreshTypeScale()
-		setTimeout(() => {
-			try {
-				installLiquidTabBar()
-			} catch (_) { }
-		}, 80)
+		// 底栏由各 Tab onShow → syncLiquidTabIndex 校正，避免再叠一次 install
 	})
 
 	onAppHide(() => {
@@ -92,10 +95,141 @@
 		flex-direction: column;
 	}
 
+	/* —— 主题 CSS 变量（默认深色；蒸汽模式随 appTheme / prefers-color-scheme） —— */
+	page {
+		--hg-bg: #0E1015;
+		--hg-bg-page: #12141a;
+		--hg-surface: #1A1D26;
+		--hg-surface-2: #22262F;
+		--hg-border: #2A2E38;
+		--hg-gold: #E8C27A;
+		--hg-gold-dim: #C4A36A;
+		--hg-on-gold: #1A1208;
+		--hg-text: #F2F3F5;
+		--hg-text-2: #C8CCD3;
+		--hg-text-3: #8A8E96;
+		--hg-text-4: #6F737A;
+		--hg-danger: #E07070;
+		--hg-danger-bg: #2A1F1F;
+		--hg-badge: #C44A3A;
+		--hg-glass: rgba(26, 29, 38, 0.78);
+		--hg-glass-border: rgba(232, 194, 122, 0.18);
+		--hg-mask: rgba(0, 0, 0, 0.55);
+		--hg-search-bg: #181B22;
+		--hg-chip-soft: #171A22;
+		--hg-nav-scrim: rgba(0, 0, 0, 0.5);
+		--hg-video-letterbox: #000000;
+		--hg-hot-bg: #1C1416;
+		--hg-hot-border: #3A2428;
+		--hg-hot-badge: #2A181A;
+		--hg-rec-bg: #1A2230;
+		--hg-rec-border: #2A3848;
+		--hg-pot-bg: #1C2620;
+		--hg-pot-border: #2A4034;
+		--hg-pot-badge: #1E2A24;
+		--hg-star-bg: #2A2218;
+		--hg-star-border: #4A3A22;
+		--hg-like-bg: #2A181A;
+		--hg-like-border: #5A2A32;
+		--hg-hint-hot: #A09070;
+		--hg-hint-rec: #7A9EC8;
+		--hg-hint-pot: #7AC8A0;
+		--hg-skel: #22262F;
+		--hg-overlay-on-cover: rgba(14, 16, 21, 0.7);
+	}
+
+	@media (prefers-color-scheme: dark) {
+		page {
+			--hg-bg: #0E1015;
+			--hg-bg-page: #12141a;
+			--hg-surface: #1A1D26;
+			--hg-surface-2: #22262F;
+			--hg-border: #2A2E38;
+			--hg-gold: #E8C27A;
+			--hg-gold-dim: #C4A36A;
+			--hg-on-gold: #1A1208;
+			--hg-text: #F2F3F5;
+			--hg-text-2: #C8CCD3;
+			--hg-text-3: #8A8E96;
+			--hg-text-4: #6F737A;
+			--hg-danger: #E07070;
+			--hg-danger-bg: #2A1F1F;
+			--hg-badge: #C44A3A;
+			--hg-glass: rgba(26, 29, 38, 0.78);
+			--hg-glass-border: rgba(232, 194, 122, 0.18);
+			--hg-mask: rgba(0, 0, 0, 0.55);
+			--hg-search-bg: #181B22;
+			--hg-chip-soft: #171A22;
+			--hg-nav-scrim: rgba(0, 0, 0, 0.5);
+			--hg-video-letterbox: #000000;
+			--hg-hot-bg: #1C1416;
+			--hg-hot-border: #3A2428;
+			--hg-hot-badge: #2A181A;
+			--hg-rec-bg: #1A2230;
+			--hg-rec-border: #2A3848;
+			--hg-pot-bg: #1C2620;
+			--hg-pot-border: #2A4034;
+			--hg-pot-badge: #1E2A24;
+			--hg-star-bg: #2A2218;
+			--hg-star-border: #4A3A22;
+			--hg-like-bg: #2A181A;
+			--hg-like-border: #5A2A32;
+			--hg-hint-hot: #A09070;
+			--hg-hint-rec: #7A9EC8;
+			--hg-hint-pot: #7AC8A0;
+			--hg-skel: #22262F;
+			--hg-overlay-on-cover: rgba(14, 16, 21, 0.7);
+		}
+	}
+
+	@media (prefers-color-scheme: light) {
+		page {
+			--hg-bg: #EEF0F3;
+			--hg-bg-page: #F5F6F8;
+			--hg-surface: #FFFFFF;
+			--hg-surface-2: #EEF0F3;
+			--hg-border: #D5DAE3;
+			--hg-gold: #8B6914;
+			--hg-gold-dim: #6F5410;
+			--hg-on-gold: #FFFFFF;
+			--hg-text: #12141A;
+			--hg-text-2: #3A3F4B;
+			--hg-text-3: #5C6370;
+			--hg-text-4: #8A919C;
+			--hg-danger: #C62828;
+			--hg-danger-bg: #F8EAEA;
+			--hg-badge: #C44A3A;
+			--hg-glass: rgba(255, 255, 255, 0.92);
+			--hg-glass-border: rgba(139, 105, 20, 0.28);
+			--hg-mask: rgba(15, 18, 28, 0.40);
+			--hg-search-bg: #FFFFFF;
+			--hg-chip-soft: #EEF0F3;
+			--hg-nav-scrim: rgba(245, 246, 248, 0.92);
+			--hg-video-letterbox: #E8EAEE;
+			--hg-hot-bg: #F7ECEC;
+			--hg-hot-border: #E8C8C8;
+			--hg-hot-badge: #EED5D5;
+			--hg-rec-bg: #EAF0F8;
+			--hg-rec-border: #C5D3E6;
+			--hg-pot-bg: #EAF5EF;
+			--hg-pot-border: #C5DCCE;
+			--hg-pot-badge: #D5E6DB;
+			--hg-star-bg: #F7F0E4;
+			--hg-star-border: #E2D2B0;
+			--hg-like-bg: #F7ECEC;
+			--hg-like-border: #E8C8C8;
+			--hg-hint-hot: #8B6914;
+			--hg-hint-rec: #3D6FA8;
+			--hg-hint-pot: #2F8A5B;
+			--hg-skel: #E4E7ED;
+			--hg-overlay-on-cover: rgba(18, 20, 26, 0.55);
+		}
+	}
+
 	/* —— 黄果通用类 —— */
 	.hg-page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 
 	.hg-page-pad {
@@ -103,7 +237,7 @@
 		padding-right: 16px;
 		padding-top: 12px;
 		padding-bottom: 28px;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 
 	.hg-section {
@@ -118,13 +252,13 @@
 	}
 
 	.hg-section-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 17px;
 		font-weight: bold;
 	}
 
 	.hg-section-more {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 
@@ -136,51 +270,51 @@
 	}
 
 	.hg-state-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 14px;
 		text-align: center;
 	}
 
 	.hg-state-action {
 		margin-top: 12px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 	}
 
 	.hg-footer-tip {
 		text-align: center;
-		color: #6F737A;
+		color: var(--hg-text-4);
 		font-size: 12px;
 		padding: 12px;
 	}
 
 	.hg-surface {
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 	}
 
 	.hg-btn-primary {
 		height: 44px;
 		border-radius: 10px;
-		background-color: #E8C27A;
+		background-color: var(--hg-gold);
 		align-items: center;
 		justify-content: center;
 	}
 
 	.hg-btn-primary-text {
-		color: #1A1208;
+		color: var(--hg-on-gold);
 		font-size: 15px;
 		font-weight: bold;
 	}
 
 	.hg-divider {
 		height: 1px;
-		background-color: #2A2E38;
+		background-color: var(--hg-border);
 	}
 
 	.hg-chip {
-		background-color: #1A1D26;
-		color: #C8CCD3;
+		background-color: var(--hg-surface);
+		color: var(--hg-text-2);
 		font-size: 13px;
 		padding: 8px 12px;
 		border-radius: 8px;
@@ -189,18 +323,18 @@
 	}
 
 	.hg-text {
-		color: #F2F3F5;
+		color: var(--hg-text);
 	}
 
 	.hg-text-2 {
-		color: #C8CCD3;
+		color: var(--hg-text-2);
 	}
 
 	.hg-text-3 {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 	}
 
 	.hg-gold {
-		color: #E8C27A;
+		color: var(--hg-gold);
 	}
 </style>

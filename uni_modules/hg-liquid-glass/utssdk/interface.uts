@@ -10,6 +10,12 @@ export type HideLiquidTabBar = () => void
 export type SetLiquidTabIndex = (index: number) => void
 
 /**
+ * 全局 edge-to-edge：透明系统栏，露出手势小白条。
+ * @param lightChrome true=浅色界面用深色系统栏图标；false=深色界面用浅色图标
+ */
+export type EnableImmersiveEdge = (lightChrome: boolean) => void
+
+/**
  * 玻璃面板句柄
  */
 export type HgGlassHandle = {

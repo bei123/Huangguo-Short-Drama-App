@@ -4,52 +4,48 @@
 			"path": "pages/home/home",
 			"style": {
 				"navigationBarTitleText": "黄果短剧",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a",
-				"enablePullDownRefresh": true
-				// #ifdef APP-IOS
-				,"navigationStyle": "custom"
-				// #endif
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor",
+				"enablePullDownRefresh": true,
+				"navigationStyle": "custom"
 			}
 		},
 		{
 			"path": "pages/category/category",
 			"style": {
 				"navigationBarTitleText": "发现",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
-				// #ifdef APP-IOS
-				,"navigationStyle": "custom"
-				// #endif
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor",
+				"navigationStyle": "custom"
 			}
 		},
 		{
 			"path": "pages/search/search",
 			"style": {
 				"navigationBarTitleText": "搜索",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/mine/mine",
 			"style": {
 				"navigationBarTitleText": "我的",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/swipe/swipe",
 			"style": {
 				"navigationBarTitleText": "刷短剧",
-				"navigationBarBackgroundColor": "#000000",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#000000",
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor",
 				"navigationStyle": "custom"
 			}
 		},
@@ -57,63 +53,63 @@
 			"path": "pages/login/login",
 			"style": {
 				"navigationBarTitleText": "登录",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/profile-edit/profile-edit",
 			"style": {
 				"navigationBarTitleText": "编辑资料",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/my-list/my-list",
 			"style": {
 				"navigationBarTitleText": "我的列表",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/messages/messages",
 			"style": {
 				"navigationBarTitleText": "消息",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/rank/rank",
 			"style": {
 				"navigationBarTitleText": "榜单",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/list/list",
 			"style": {
 				"navigationBarTitleText": "列表",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/detail/detail",
 			"style": {
 				"navigationBarTitleText": "详情",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a",
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor",
 				"navigationStyle": "custom",
 				"pageOrientation": "portrait"
 			}
@@ -122,80 +118,81 @@
 			"path": "pages/topics/topics",
 			"style": {
 				"navigationBarTitleText": "专题",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/topic-detail/topic-detail",
 			"style": {
 				"navigationBarTitleText": "专题详情",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/posts/posts",
 			"style": {
 				"navigationBarTitleText": "图文",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/post-detail/post-detail",
 			"style": {
 				"navigationBarTitleText": "图文详情",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/author/author",
 			"style": {
 				"navigationBarTitleText": "作者",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/feed/feed",
 			"style": {
 				"navigationBarTitleText": "信息流",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/more/more",
 			"style": {
 				"navigationBarTitleText": "更多",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		},
 		{
 			"path": "pages/site-page/site-page",
 			"style": {
 				"navigationBarTitleText": "页面",
-				"navigationBarBackgroundColor": "#12141a",
-				"navigationBarTextStyle": "white",
-				"backgroundColor": "#12141a"
+				"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+				"navigationBarTextStyle": "@navigationBarTextStyle",
+				"backgroundColor": "@backgroundColor"
 			}
 		}
 	],
 	"globalStyle": {
-		"navigationBarTextStyle": "white",
+		"navigationBarTextStyle": "@navigationBarTextStyle",
 		"navigationBarTitleText": "黄果短剧",
-		"navigationBarBackgroundColor": "#12141a",
-		"backgroundColor": "#12141a"
+		"navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+		"backgroundColor": "@backgroundColor",
+		"backgroundTextStyle": "@backgroundTextStyle"
 	},
 	"tabBar": {
 		"color": "rgba(0,0,0,0)",

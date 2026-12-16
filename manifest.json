@@ -2,8 +2,8 @@
 	"name": "黄果短剧",
 	"appid": "__UNI__1D67323",
 	"description": "黄果短剧 Android 客户端（浏览/搜索/播放）",
-	"versionName": "1.0.17",
-	"versionCode": "117",
+	"versionName": "1.1.0",
+	"versionCode": "1100",
 	"uni-app-x": {
 		"vapor": true,
 		"styleIsolationVersion": "2",
@@ -15,6 +15,7 @@
 	/* 小程序特有相关 */
 	"mp-weixin": {
 		"appid": "",
+		"darkmode": true,
 		"setting": {
 			"urlCheck": false
 		},
@@ -34,6 +35,7 @@
 	},
 	"vueVersion": "3",
 	"app": {
+		"defaultAppTheme": "auto",
 		"distribute": {
 			"icons": {
 				"android": {
@@ -74,6 +76,7 @@
 		}
 	},
 	"web": {
+		"darkmode": true,
 		"router": {
 			"mode": ""
 		}

@@ -486,7 +486,8 @@ function parseSiteRankItems(html: string): RankItem[] {
 				isFinished: epRaw.indexOf('全') >= 0,
 				score: score,
 				tags: [] as string[],
-				metricLabel: heatRaw.length > 0 ? ('热度 ' + heatRaw) : '热度',
+				// label 只写名称；数值交给页面 metricValue，避免「热度 1.2万 12000」重复
+				metricLabel: '热度',
 				metricValue: parseHeatNumber(heatRaw)
 			} as RankItem)
 		}

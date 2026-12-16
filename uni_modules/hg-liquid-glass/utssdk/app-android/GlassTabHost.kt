@@ -1,11 +1,15 @@
 package uts.sdk.modules.hgLiquidGlass
 
 import android.app.Activity
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.FrameLayout
 import io.dcloud.uts.console
 import io.dcloud.uts.setTimeout
@@ -24,7 +28,10 @@ import io.dcloud.uts.setTimeout
 object GlassTabHost {
     private val TITLES = arrayOf("首页", "发现", "刷", "搜索", "我的")
     private val ICON_NAMES = arrayOf("hg_tab_home", "hg_tab_cate", "hg_tab_swipe", "hg_tab_search", "hg_tab_mine")
-    private const val DEFAULT_TINT = 0xFFE8C27A.toInt()
+    /** 深色主题选中色：香槟金 */
+    private val TINT_DARK = Color.parseColor("#E8C27A")
+    /** 浅色主题选中色：加深金，压在浅底上更清晰 */
+    private val TINT_LIGHT = Color.parseColor("#8B6914")
     private const val EDGE_MARGIN_DP = 14
     private const val BOTTOM_GAP_DP = 10
 
@@ -41,23 +48,141 @@ object GlassTabHost {
     private var desiredVisible: Boolean = false
 
     @Volatile
-    private var lastTint: Int = DEFAULT_TINT
+    private var lastTint: Int = TINT_DARK
 
     @Volatile
     private var attachedTabCount: Int = 0
 
+    /** true=浅色界面 → 深色系统栏图标 + 底栏深色未选中色 */
+    private var lightChrome: Boolean = false
+
+    /**
+     * 全局 edge-to-edge：内容铺到系统栏下，导航栏透明，露出系统手势小白条。
+     * @param useLightChrome 浅色主题时为 true（深色图标）
+     */
+    fun enableImmersiveEdge(activity: Activity, useLightChrome: Boolean) {
+        lightChrome = useLightChrome
+        activity.runOnUiThread {
+            applyImmersiveEdge(activity)
+            val bar = tabBar
+            if (bar != null) {
+                applyTabChrome(bar)
+            }
+        }
+    }
+
+    /** 浅色：未选中图标/字改深色；深色：改回浅色 */
+    private fun applyTabChrome(bar: HgLiquidTabBar) {
+        try {
+            val light = lightChrome
+            // enableAdaptiveTint / overLight / glassTint 来自依赖 AAR，UTS 静态检查常看不见，反射调用
+            invokeBarBool(bar, "setEnableAdaptiveTint", true)
+            invokeBarBool(bar, "setOverLight", light)
+            val tint = if (light) TINT_LIGHT else TINT_DARK
+            lastTint = tint
+            bar.selectedTintColor = tint
+            invokeBarInt(
+                bar,
+                "setGlassTint",
+                if (light) Color.parseColor("#E8EAEE") else Color.parseColor("#1A1D26")
+            )
+            console.log("[hg-lg] tab chrome light=" + light)
+        } catch (t: Throwable) {
+            console.log("[hg-lg] tab chrome fail " + t.message)
+        }
+    }
+
+    private fun invokeBarBool(bar: HgLiquidTabBar, method: String, value: Boolean) {
+        try {
+            val m = bar.javaClass.getMethod(method, java.lang.Boolean.TYPE)
+            m.invoke(bar, value)
+        } catch (t: Throwable) {
+            console.log("[hg-lg] " + method + " " + t.message)
+        }
+    }
+
+    private fun invokeBarInt(bar: HgLiquidTabBar, method: String, value: Int) {
+        try {
+            val m = bar.javaClass.getMethod(method, Integer.TYPE)
+            m.invoke(bar, value)
+        } catch (t: Throwable) {
+            console.log("[hg-lg] " + method + " " + t.message)
+        }
+    }
+
+    private fun applyImmersiveEdge(activity: Activity) {
+        try {
+            val window = activity.window
+            val light = lightChrome
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false)
+            } else {
+                @Suppress("DEPRECATION")
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+                @Suppress("DEPRECATION")
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+                @Suppress("DEPRECATION")
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                @Suppress("DEPRECATION")
+                val decor = window.decorView
+                @Suppress("DEPRECATION")
+                var flags = decor.systemUiVisibility
+                flags = flags or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                flags = flags or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                flags = flags or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                if (light) {
+                    flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                    }
+                } else {
+                    flags = flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        flags = flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+                    }
+                }
+                decor.systemUiVisibility = flags
+            }
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.isNavigationBarContrastEnforced = false
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                val c = window.insetsController
+                if (c != null) {
+                    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    c.setSystemBarsAppearance(if (light) mask else 0, mask)
+                }
+            }
+            console.log("[hg-lg] immersive edge on lightChrome=" + light)
+        } catch (t: Throwable) {
+            console.log("[hg-lg] immersive fail " + t.message)
+        }
+    }
+
     fun show(activity: Activity, selectedTint: Number, onSelect: (Number) -> Unit) {
         selectCallback = onSelect
         desiredVisible = true
-        val tintVal = selectedTint.toInt()
-        lastTint = if (tintVal == 0) DEFAULT_TINT else tintVal
+        // 选中色由主题决定；入参保留兼容，浅色时用加深金
+        lastTint = if (lightChrome) TINT_LIGHT else {
+            val tintVal = selectedTint.toInt()
+            if (tintVal == 0) TINT_DARK else tintVal
+        }
 
         activity.runOnUiThread {
             if (!desiredVisible) {
                 console.log("[hg-lg] show aborted, hidden preferred")
                 return@runOnUiThread
             }
+            // 每次挂栏前再声明一次，避免页面切换被框架改回
+            applyImmersiveEdge(activity)
             ensureAttached(activity, lastTint)
+            val bar = tabBar
+            if (bar != null) {
+                applyTabChrome(bar)
+            }
         }
     }
 
@@ -88,6 +213,8 @@ object GlassTabHost {
 		val bar = HgLiquidTabBar(activity).apply {
             selectedTintColor = tint
         }
+        invokeBarBool(bar, "setEnableAdaptiveTint", true)
+        invokeBarBool(bar, "setOverLight", lightChrome)
 
         val items = ArrayList<com.example.liquidglass.LiquidGlassTabBar.TabItem>()
         val pkg = activity.packageName

@@ -4,7 +4,7 @@
 	<scroll-view class="scroll" direction="vertical" @scrolltolower="onScrollLower">
 	<!-- #endif -->
 		<view class="page-inner">
-			<!-- #ifdef APP-IOS -->
+			<!-- #ifdef APP -->
 			<view class="status-spacer" :style="statusSpacerStyle"></view>
 			<!-- #endif -->
 			<view class="brand-bar">
@@ -17,7 +17,7 @@
 						type="text"
 						:value="keyword"
 						placeholder="搜索短剧"
-						placeholder-style="color:#6F737A"
+						placeholder-style="color:var(--hg-text-4)"
 						confirm-type="search"
 						@input="onSearchInput"
 						@confirm="doSearch"
@@ -193,8 +193,8 @@
 						<scroll-view class="topic-row" direction="horizontal" :show-scrollbar="false">
 							<view v-for="t in topicRec" :key="'tp-' + t.id" class="topic-item" @click="openTopic(t.slug, t.title)">
 								<hg-cover :src="t.cover" :width="168" :height="94" :radius="10"></hg-cover>
-								<text class="topic-title">{{t.title}}</text>
-								<text class="topic-sub">{{t.videoCount}} 部作品</text>
+								<text class="topic-title" max-lines="1">{{t.title}}</text>
+								<text class="topic-sub" max-lines="1">{{t.videoCount}} 部作品</text>
 							</view>
 						</scroll-view>
 					</view>
@@ -213,9 +213,9 @@
 	import { fetchOriginalVideos, fetchHomeSsrRows } from '../../common/api/content.uts'
 	import { ensureEndpointReady, onProbeProgress, isProbeDone, ProbeProgress } from '../../common/http/endpoint-probe.uts'
 	import { HomeBanner, VideoCard, CateRec, TopicLite, RankItem } from '../../common/models/video.uts'
-	import { installLiquidTabBar, syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
+	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
 	import {
-		getWindowWidth, getStatusBarHeight, getTabBottomGap, refreshLayout
+		getWindowWidth, getSafeTop, getTabBottomGap, refreshLayout
 	} from '../../common/ui/layout.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 
@@ -227,7 +227,7 @@
 	const bannerRowStyle = ref('height:' + bannerH.value + 'px;')
 	const bannerItemStyle = ref('width:' + bannerW.value + 'px;height:' + bannerH.value + 'px;')
 	const bottomGapStyle = ref('height:' + getTabBottomGap() + 'px')
-	const statusSpacerStyle = ref('height:' + getStatusBarHeight() + 'px')
+	const statusSpacerStyle = ref('height:' + getSafeTop() + 'px')
 	const brandFontStyle = ref(fontStyle(28))
 	const sectionFontStyle = ref(fontStyle(17))
 	let layoutRetryTimer: number = 0
@@ -240,13 +240,22 @@
 		if (w < 120) {
 			w = 360
 		}
-		winW.value = w
-		bannerW.value = w - 32
-		bannerH.value = Math.floor(bannerW.value / 3)
-		bannerRowStyle.value = 'height:' + bannerH.value + 'px;'
-		bannerItemStyle.value = 'width:' + bannerW.value + 'px;height:' + bannerH.value + 'px;'
-		bottomGapStyle.value = 'height:' + getTabBottomGap() + 'px'
-		statusSpacerStyle.value = 'height:' + getStatusBarHeight() + 'px'
+		const nextBannerW = w - 32
+		const nextBannerH = Math.floor(nextBannerW / 3)
+		const nextGap = getTabBottomGap()
+		const nextSafe = getSafeTop()
+		const sizeChanged = winW.value != w || bannerW.value != nextBannerW || bannerH.value != nextBannerH
+		const gapChanged = bottomGapStyle.value != ('height:' + nextGap + 'px')
+		const safeChanged = statusSpacerStyle.value != ('height:' + nextSafe + 'px')
+		if (sizeChanged || gapChanged || safeChanged) {
+			winW.value = w
+			bannerW.value = nextBannerW
+			bannerH.value = nextBannerH
+			bannerRowStyle.value = 'height:' + nextBannerH + 'px;'
+			bannerItemStyle.value = 'width:' + nextBannerW + 'px;height:' + nextBannerH + 'px;'
+			bottomGapStyle.value = 'height:' + nextGap + 'px'
+			statusSpacerStyle.value = 'height:' + nextSafe + 'px'
+		}
 		brandFontStyle.value = fontStyle(28)
 		sectionFontStyle.value = fontStyle(17)
 		// 窗口度量若仍不可靠，短延迟再校一次（切 Tab 回来就正常就是这个时机）
@@ -613,7 +622,6 @@
 	onShow(() => {
 		syncTypeStyles()
 		try {
-			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/home/home')
 		} catch (_) { }
 	})
@@ -634,7 +642,7 @@
 <style>
 	.page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 
 	.scroll {
@@ -645,14 +653,18 @@
 		padding-left: 16px;
 		padding-right: 16px;
 		padding-top: 8px;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
+	}
+
+	.status-spacer {
+		width: 100%;
 	}
 
 	.brand-bar {
 		flex-direction: row;
 		align-items: center;
-		padding-top: 4px;
-		padding-bottom: 14px;
+		padding-top: 8px;
+		padding-bottom: 16px;
 	}
 
 	.brand-left {
@@ -660,69 +672,72 @@
 	}
 
 	.brand {
-		color: #E8C27A;
-		font-size: 24px;
+		color: var(--hg-gold);
+		font-size: 28px;
 		font-weight: bold;
 		letter-spacing: 1px;
 	}
 
 	.search-box {
 		flex: 1;
-		height: 36px;
+		height: 44px;
 		flex-direction: row;
 		align-items: center;
 		padding-left: 14px;
 		padding-right: 6px;
-		background-color: #181B22;
-		border-radius: 10px;
+		background-color: var(--hg-search-bg);
+		border-radius: 12px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 
 	.search-input {
 		flex: 1;
-		height: 36px;
-		color: #F2F3F5;
-		font-size: 14px;
+		height: 44px;
+		color: var(--hg-text);
+		font-size: 15px;
 	}
 
 	.search-clear {
-		color: #6F737A;
-		font-size: 12px;
+		color: var(--hg-text-3);
+		font-size: 14px;
 		margin-right: 8px;
-		padding: 4px;
+		padding: 10px 8px;
+		min-width: 44px;
+		text-align: center;
 	}
 
 	.search-go {
-		color: #1A1208;
-		font-size: 12px;
+		color: var(--hg-on-gold);
+		font-size: 14px;
 		font-weight: bold;
-		padding: 6px 12px;
-		background-color: #E8C27A;
-		border-radius: 8px;
+		padding: 10px 14px;
+		min-height: 36px;
+		background-color: var(--hg-gold);
+		border-radius: 10px;
 	}
 
 	.state-box {
-		padding-top: 88px;
+		padding-top: 40px;
 		align-items: center;
 	}
 
 	.state-sub {
 		margin-top: 8px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 12px;
 	}
 
 	.state-text {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 14px;
 		text-align: center;
 	}
 
 	.state-action {
 		margin-top: 12px;
-		color: #E8C27A;
+		color: var(--hg-gold);
 		font-size: 13px;
 	}
 
@@ -737,26 +752,26 @@
 		align-items: center;
 		padding: 12px 10px;
 		margin-right: 8px;
-		background-color: #181B22;
+		background-color: var(--hg-search-bg);
 		border-radius: 14px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 
 	.quick-rank {
-		background-color: #1C1416;
-		border-color: #3A2428;
+		background-color: var(--hg-hot-bg);
+		border-color: var(--hg-hot-border);
 	}
 
 	.quick-topic {
-		background-color: #171A22;
-		border-color: #2A2E38;
+		background-color: var(--hg-chip-soft);
+		border-color: var(--hg-border);
 	}
 
 	.quick-latest {
-		background-color: #171C1A;
-		border-color: #2A3430;
+		background-color: var(--hg-pot-bg);
+		border-color: var(--hg-pot-border);
 	}
 
 	.quick-item-last {
@@ -777,15 +792,15 @@
 	}
 
 	.quick-badge-rank {
-		background-color: #2A181A;
+		background-color: var(--hg-hot-badge);
 	}
 
 	.quick-badge-topic {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 
 	.quick-badge-latest {
-		background-color: #1E2A24;
+		background-color: var(--hg-pot-badge);
 	}
 
 	.quick-icon {
@@ -794,7 +809,7 @@
 	}
 
 	.quick-label {
-		color: #E8EAEE;
+		color: var(--hg-text);
 		font-size: 13px;
 		font-weight: bold;
 	}
@@ -819,11 +834,11 @@
 		right: 0;
 		bottom: 0;
 		padding: 14px 14px 12px 14px;
-		background-color: rgba(14, 16, 21, 0.62);
+		background-color: var(--hg-overlay-on-cover);
 	}
 
 	.banner-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 		font-weight: bold;
 		text-overflow: ellipsis;
@@ -841,13 +856,13 @@
 	}
 
 	.section-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 17px;
 		font-weight: bold;
 	}
 
 	.section-more {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 13px;
 	}
 
@@ -858,7 +873,8 @@
 	}
 
 	.topic-row {
-		height: 140px;
+		/* 封面 168×94 + 单行标题/副标题 */
+		height: 156px;
 		flex-direction: row;
 	}
 
@@ -869,15 +885,16 @@
 
 	.topic-title {
 		margin-top: 8px;
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 13px;
 		text-overflow: ellipsis;
 	}
 
 	.topic-sub {
 		margin-top: 3px;
-		color: #8A8E96;
-		font-size: 11px;
+		color: var(--hg-text-3);
+		font-size: 12px;
+		text-overflow: ellipsis;
 	}
 
 	.result-head {
@@ -889,7 +906,7 @@
 		flex-direction: row;
 		margin-bottom: 12px;
 		padding: 10px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 	}
 
@@ -900,7 +917,7 @@
 	}
 
 	.result-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 15px;
 		font-weight: bold;
 		text-overflow: ellipsis;
@@ -908,20 +925,20 @@
 
 	.result-sub {
 		margin-top: 6px;
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 
 	.result-desc {
 		margin-top: 6px;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 		text-overflow: ellipsis;
 	}
 
 	.footer-tip {
 		text-align: center;
-		color: #6F737A;
+		color: var(--hg-text-3);
 		font-size: 12px;
 		padding: 12px;
 	}
@@ -930,44 +947,8 @@
 		height: 20px;
 	}
 
-	/* #ifdef APP-IOS */
-	.status-spacer {
-		width: 100%;
-	}
-	.brand-bar {
-		padding-top: 8px;
-		padding-bottom: 16px;
-	}
-	.brand {
-		font-size: 28px;
-	}
-	/* HIG 1.1: 交互控件最小 44×44pt */
-	.search-box {
-		height: 44px;
-		border-radius: 12px;
-	}
-	.search-input {
-		height: 44px;
-		font-size: 17px;
-	}
-	.search-clear {
-		font-size: 15px;
-		padding: 10px 8px;
-		min-width: 44px;
-		text-align: center;
-	}
-	.search-go {
-		font-size: 15px;
-		padding: 10px 14px;
-		min-height: 36px;
-		border-radius: 10px;
-	}
-	.section-title {
-		font-size: 17px;
-	}
 	.section-more {
-		font-size: 15px;
 		padding: 12px 4px 12px 16px;
 	}
-	/* #endif */
+
 </style>

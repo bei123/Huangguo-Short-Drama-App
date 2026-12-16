@@ -1,0 +1,183 @@
+/**
+ * 黄果主题：auto / light / dark
+ * - pages.json 经 theme.json 随 appTheme 切换
+ * - 页面色经 App.uvue CSS 变量 + prefers-color-scheme
+ * - JS 侧用 themeState.isDark / color*()
+ */
+
+export type AppThemePref = 'auto' | 'light' | 'dark'
+
+type ThemeState = {
+	pref: AppThemePref
+	/** 当前实际是否深色（auto 时跟系统） */
+	isDark: boolean
+}
+
+const STORAGE_KEY = 'hg_app_theme'
+
+export const themeState = reactive({
+	pref: 'auto' as AppThemePref,
+	isDark: true
+} as ThemeState)
+
+type ThemeListener = () => void
+const listeners: ThemeListener[] = [] as ThemeListener[]
+
+export function onThemeChange(fn: ThemeListener): void {
+	listeners.push(fn)
+}
+
+function emitTheme(): void {
+	for (let i = 0; i < listeners.length; i++) {
+		listeners[i]()
+	}
+}
+
+function readStoredPref(): AppThemePref {
+	try {
+		const v = uni.getStorageSync(STORAGE_KEY) as string
+		if (v == 'auto' || v == 'light' || v == 'dark') {
+			return v
+		}
+	} catch (_) { }
+	return 'auto'
+}
+
+function writeStoredPref(pref: AppThemePref): void {
+	try {
+		uni.setStorageSync(STORAGE_KEY, pref)
+	} catch (_) { }
+}
+
+/** 解析当前实际明暗 */
+export function resolveIsDark(): boolean {
+	// #ifdef APP
+	try {
+		const appTheme = uni.getAppBaseInfo().appTheme
+		if (appTheme == 'light') {
+			return false
+		}
+		if (appTheme == 'dark') {
+			return true
+		}
+		const os = uni.getDeviceInfo().osTheme
+		return os != 'light'
+	} catch (_) {
+		return true
+	}
+	// #endif
+	// #ifndef APP
+	try {
+		const host = uni.getAppBaseInfo().hostTheme
+		if (host == 'light') {
+			return false
+		}
+		if (host == 'dark') {
+			return true
+		}
+	} catch (_) { }
+	return true
+	// #endif
+}
+
+function syncStateFromRuntime(): void {
+	themeState.isDark = resolveIsDark()
+}
+
+export function themePrefLabel(pref: AppThemePref): string {
+	if (pref == 'auto') {
+		return '跟随系统'
+	}
+	if (pref == 'light') {
+		return '浅色'
+	}
+	return '深色'
+}
+
+export function currentThemeLabel(): string {
+	return themePrefLabel(themeState.pref)
+}
+
+export function colorGold(): string {
+	return themeState.isDark ? '#E8C27A' : '#8B6914'
+}
+
+export function colorPage(): string {
+	return themeState.isDark ? '#12141a' : '#F5F6F8'
+}
+
+export function colorText(): string {
+	return themeState.isDark ? '#F2F3F5' : '#1A1D26'
+}
+
+export function colorText3(): string {
+	return themeState.isDark ? '#8A8E96' : '#6B7280'
+}
+
+export function colorDanger(): string {
+	return '#E07070'
+}
+
+export function colorMask(): string {
+	return themeState.isDark ? 'rgba(0,0,0,0.55)' : 'rgba(15,18,28,0.40)'
+}
+
+/**
+ * 应用偏好并写入本地；App 调 setAppTheme，媒体查询与 theme.json 会跟着变。
+ */
+export function setThemePref(pref: AppThemePref): void {
+	themeState.pref = pref
+	writeStoredPref(pref)
+	// #ifdef APP
+	uni.setAppTheme({
+		theme: pref,
+		success: () => {
+			syncStateFromRuntime()
+			emitTheme()
+			console.log('[theme] setAppTheme ok ' + pref + ' isDark=' + themeState.isDark)
+		},
+		fail: (e) => {
+			console.log('[theme] setAppTheme fail ' + e.errMsg)
+			syncStateFromRuntime()
+			emitTheme()
+		}
+	})
+	// #endif
+	// #ifndef APP
+	syncStateFromRuntime()
+	emitTheme()
+	// #endif
+}
+
+/** 冷启动：读本地偏好 → setAppTheme → 监听变化 */
+export function initTheme(): void {
+	const pref = readStoredPref()
+	themeState.pref = pref
+	// #ifdef APP
+	uni.setAppTheme({
+		theme: pref,
+		success: () => {
+			syncStateFromRuntime()
+			emitTheme()
+		},
+		fail: (_) => {
+			syncStateFromRuntime()
+			emitTheme()
+		}
+	})
+	uni.onAppThemeChange((res) => {
+		themeState.isDark = res.appTheme == 'dark'
+		emitTheme()
+		console.log('[theme] appTheme -> ' + res.appTheme)
+	})
+	// #endif
+	// #ifndef APP
+	syncStateFromRuntime()
+	try {
+		uni.onHostThemeChange((res) => {
+			themeState.isDark = res.hostTheme == 'dark'
+			emitTheme()
+		})
+	} catch (_) { }
+	// #endif
+}

@@ -400,11 +400,21 @@ export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
 	fileKey: string
 ): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
+		let src = srcPath
+		let dest = destDir
+		if (src.indexOf('file://') == 0) {
+			src = src.substring(7)
+		}
+		if (dest.indexOf('file://') == 0) {
+			dest = dest.substring(7)
+		}
+		const srcFinal = src
+		const destFinal = dest
 		UTSAndroid.getDispatcher('io').async((_io) => {
 			let path = ''
 			let err = ''
 			try {
-				path = DxCrypto.decryptCoverFile(srcPath, destDir, fileKey)
+				path = DxCrypto.decryptCoverFile(srcFinal, destFinal, fileKey)
 			} catch (e) {
 				err = '' + e
 			}
@@ -414,7 +424,12 @@ export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
 				if (out.length > 0) {
 					resolve(out)
 				} else {
-					reject(new Error(fail.length > 0 ? fail : 'decrypt cover fail'))
+					// 统一文案，便于 image.uts 识别后走 arraybuffer 下载
+					if (fail.indexOf('temp missing') >= 0) {
+						reject(new Error('cover temp missing'))
+					} else {
+						reject(new Error(fail.length > 0 ? fail : 'decrypt cover fail'))
+					}
 				}
 			}, null)
 		}, null)

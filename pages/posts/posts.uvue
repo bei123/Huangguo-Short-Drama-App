@@ -109,24 +109,24 @@
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.tabs { height: 44px; flex-direction: row; padding-left: 12px; }
 	.tab {
-		color: #8A8E96; font-size: 14px; padding: 10px 12px; margin-right: 4px;
+		color: var(--hg-text-3); font-size: 14px; padding: 10px 12px; margin-right: 4px;
 	}
-	.tab-on { color: #E8C27A; font-weight: bold; }
+	.tab-on { color: var(--hg-gold); font-weight: bold; }
 	.body { flex: 1; }
 	.body-inner { padding: 8px 16px 24px 16px; }
 	.state-box { padding-top: 60px; align-items: center; }
-	.state-text { color: #8A8E96; font-size: 14px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.card {
-		flex-direction: row; background-color: #1A1D26; border-radius: 12px;
+		flex-direction: row; background-color: var(--hg-surface); border-radius: 12px;
 		padding: 12px; margin-bottom: 10px;
-		border-width: 1px; border-style: solid; border-color: #2A2E38;
+		border-width: 1px; border-style: solid; border-color: var(--hg-border);
 	}
-	.card-hover { background-color: #22262F; }
+	.card-hover { background-color: var(--hg-surface-2); }
 	.meta { flex: 1; margin-left: 12px; justify-content: center; }
-	.title { color: #F2F3F5; font-size: 14px; font-weight: bold; text-overflow: ellipsis; }
-	.sub { margin-top: 6px; color: #8A8E96; font-size: 11px; }
-	.footer { text-align: center; color: #6F737A; font-size: 12px; padding: 10px; }
+	.title { color: var(--hg-text); font-size: 14px; font-weight: bold; text-overflow: ellipsis; }
+	.sub { margin-top: 6px; color: var(--hg-text-3); font-size: 11px; }
+	.footer { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 10px; }
 </style>

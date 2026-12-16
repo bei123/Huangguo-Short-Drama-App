@@ -7,7 +7,7 @@
 					type="text"
 					:value="keyword"
 					placeholder="搜索短剧 / 演员 / 标签"
-					placeholder-style="color:#6F737A"
+					placeholder-style="color:var(--hg-text-4)"
 					confirm-type="search"
 					@input="onInput"
 					@confirm="doSearch"
@@ -60,8 +60,9 @@
 						<text class="state-text">搜索中…</text>
 						<hg-skeleton kind="search"></hg-skeleton>
 					</view>
-					<view v-else-if="errorText.length > 0 && items.length == 0" class="state-box">
+					<view v-else-if="errorText.length > 0 && items.length == 0" class="state-box" @click="doSearch">
 						<text class="state-text">{{errorText}}</text>
+						<text class="state-action">点击重试</text>
 					</view>
 					<hg-empty
 						v-else-if="items.length == 0"
@@ -96,7 +97,7 @@
 	import { fetchHotTags, fetchSuggest } from '../../common/api/content.uts'
 	import { VideoCard } from '../../common/models/video.uts'
 	import { TagHot } from '../../common/models/extra.uts'
-	import { installLiquidTabBar, syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
+	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
 	import { refreshLayout, pagePadBottomStyle } from '../../common/ui/layout.uts'
 
 	refreshLayout()
@@ -176,10 +177,15 @@
 		return page.value < pages.value
 	})
 
+	let suggestTimer: number = 0
 	function onInput(e: UniInputEvent) {
 		keyword.value = e.detail.value
 		searched.value = false
 		const q = keyword.value.trim()
+		if (suggestTimer != 0) {
+			clearTimeout(suggestTimer)
+			suggestTimer = 0
+		}
 		if (q.length < 1) {
 			suggestWords.value = [] as string[]
 			suggestVideos.value = [] as VideoCard[]
@@ -187,7 +193,8 @@
 		}
 		suggestSeq.value = suggestSeq.value + 1
 		const seq = suggestSeq.value
-		setTimeout(() => {
+		suggestTimer = setTimeout(() => {
+			suggestTimer = 0
 			if (seq != suggestSeq.value) {
 				return
 			}
@@ -198,7 +205,7 @@
 				suggestWords.value = res.words
 				suggestVideos.value = res.content
 			}).catch((_) => { })
-		}, 350)
+		}, 350) as number
 	}
 
 	function clearSearch() {
@@ -286,50 +293,50 @@
 	onShow(() => {
 		syncLayoutStyles()
 		try {
-			installLiquidTabBar()
 			syncLiquidTabIndex('/pages/search/search')
 		} catch (_) { }
 	})
 </script>
 
 <style>
-	.page { flex: 1; background-color: #12141a; }
+	.page { flex: 1; background-color: var(--hg-bg-page); }
 	.search-bar {
 		flex-direction: row;
 		align-items: center;
 		padding: 12px 16px;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 	.search-box {
 		flex: 1;
-		height: 40px;
+		height: 44px;
 		justify-content: center;
 		padding-left: 14px;
 		padding-right: 14px;
-		background-color: #181B22;
-		border-radius: 10px;
+		background-color: var(--hg-search-bg);
+		border-radius: 12px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.search-input {
-		height: 40px;
-		color: #F2F3F5;
-		font-size: 14px;
+		height: 44px;
+		color: var(--hg-text);
+		font-size: 15px;
 	}
 	.search-btn {
 		margin-left: 12px;
-		height: 40px;
+		height: 44px;
+		min-width: 64px;
 		padding-left: 16px;
 		padding-right: 16px;
 		align-items: center;
 		justify-content: center;
-		background-color: #E8C27A;
-		border-radius: 10px;
+		background-color: var(--hg-gold);
+		border-radius: 12px;
 	}
 	.search-btn-text {
-		color: #1A1208;
-		font-size: 14px;
+		color: var(--hg-on-gold);
+		font-size: 15px;
 		font-weight: bold;
 	}
 	.body { flex: 1; }
@@ -342,7 +349,7 @@
 		margin-bottom: 12px;
 	}
 	.group-title {
-		color: #F2F3F5;
+		color: var(--hg-text);
 		font-size: 16px;
 		font-weight: bold;
 		margin-bottom: 12px;
@@ -353,79 +360,56 @@
 		margin-bottom: 0;
 	}
 	.group-clear {
-		color: #8A8E96;
-		font-size: 12px;
+		color: var(--hg-text-3);
+		font-size: 13px;
+		padding: 10px 4px;
+		min-height: 44px;
 	}
 	.group-title-sub {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		font-size: 14px;
 		font-weight: bold;
 	}
 	.hot-wrap { flex-direction: row; flex-wrap: wrap; }
 	.hot-chip {
-		background-color: #1A1D26;
-		color: #C8CCD3;
-		font-size: 13px;
-		padding: 8px 14px;
-		border-radius: 8px;
+		background-color: var(--hg-surface);
+		color: var(--hg-text-2);
+		font-size: 14px;
+		padding: 12px 16px;
+		border-radius: 10px;
 		margin-right: 8px;
 		margin-bottom: 8px;
 		border-width: 1px;
 		border-style: solid;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.hot-chip-accent {
-		color: #E8C27A;
-		border-color: #3A3428;
-		background-color: #2A261C;
+		color: var(--hg-gold);
+		border-color: var(--hg-border);
+		background-color: var(--hg-chip-soft);
 	}
 	.hot-chip-ghost {
-		color: #8A8E96;
+		color: var(--hg-text-3);
 		background-color: transparent;
-		border-color: #2A2E38;
+		border-color: var(--hg-border);
 	}
 	.result-hover {
-		background-color: #22262F;
+		background-color: var(--hg-surface-2);
 	}
 	.state-box { padding-top: 72px; align-items: center; }
-	.state-text { color: #8A8E96; font-size: 14px; }
-	.state-action { margin-top: 12px; color: #E8C27A; font-size: 13px; }
+	.state-text { color: var(--hg-text-3); font-size: 14px; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.result-item {
 		flex-direction: row;
 		margin-bottom: 16px;
 		padding: 10px;
-		background-color: #1A1D26;
+		background-color: var(--hg-surface);
 		border-radius: 12px;
 	}
 	.result-meta { flex: 1; margin-left: 12px; justify-content: center; }
-	.result-title { color: #F2F3F5; font-size: 15px; font-weight: bold; text-overflow: ellipsis; }
-	.result-sub { margin-top: 6px; color: #8A8E96; font-size: 12px; }
-	.result-desc { margin-top: 6px; color: #6F737A; font-size: 12px; text-overflow: ellipsis; }
-	.footer-tip { text-align: center; color: #6F737A; font-size: 12px; padding: 12px; }
+	.result-title { color: var(--hg-text); font-size: 15px; font-weight: bold; text-overflow: ellipsis; }
+	.result-sub { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; }
+	.result-desc { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; text-overflow: ellipsis; }
+	.footer-tip { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 12px; }
 	.suggest-list { margin-top: 4px; }
-
-	/* #ifdef APP-IOS */
-	.search-box {
-		height: 44px;
-		border-radius: 12px;
-	}
-	.search-input {
-		height: 44px;
-		font-size: 16px;
-	}
-	.search-btn {
-		height: 44px;
-		border-radius: 12px;
-		min-width: 64px;
-	}
-	.search-btn-text {
-		font-size: 16px;
-	}
-	.hot-chip {
-		font-size: 15px;
-		padding: 12px 16px;
-		border-radius: 10px;
-		min-height: 20px;
-	}
-	/* #endif */
 </style>

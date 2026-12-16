@@ -6,6 +6,7 @@ import {
 	ShowLiquidTabBar,
 	HideLiquidTabBar,
 	SetLiquidTabIndex,
+	EnableImmersiveEdge,
 	CreateHgGlassPanel,
 	HgGlassHandle
 } from './interface.uts'
@@ -15,9 +16,14 @@ export type {
 	ShowLiquidTabBar,
 	HideLiquidTabBar,
 	SetLiquidTabIndex,
+	EnableImmersiveEdge,
 	CreateHgGlassPanel,
 	HgGlassHandle
 } from './interface.uts'
+
+export const enableImmersiveEdge: EnableImmersiveEdge = function (_lightChrome: boolean): void {
+	// 非 Android 占位
+}
 
 export const showLiquidTabBar: ShowLiquidTabBar = function (_onSelect: LiquidTabSelect): void {
 	console.log('[hg-liquid-glass] showLiquidTabBar 仅支持 Android')

@@ -2,6 +2,7 @@ import {
 	ShowLiquidTabBar,
 	HideLiquidTabBar,
 	SetLiquidTabIndex,
+	EnableImmersiveEdge,
 	LiquidTabSelect,
 	CreateHgGlassPanel,
 	HgGlassHandle
@@ -14,6 +15,15 @@ import LiquidGlassView from 'com.example.liquidglass.LiquidGlassView'
 const GOLD = -1518982 // 0xFFE8C27A as signed 32-bit
 
 let userCallback: LiquidTabSelect | null = null
+
+export const enableImmersiveEdge: EnableImmersiveEdge = function (lightChrome: boolean): void {
+	const act = UTSAndroid.getUniActivity()
+	if (act == null) {
+		console.log('[hg-liquid-glass] immersive: no activity')
+		return
+	}
+	GlassTabHost.enableImmersiveEdge(act!, lightChrome)
+}
 
 export const showLiquidTabBar: ShowLiquidTabBar = function (onSelect: LiquidTabSelect): void {
 	const act = UTSAndroid.getUniActivity()

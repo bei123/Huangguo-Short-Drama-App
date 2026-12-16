@@ -10,14 +10,22 @@
 				<text class="state-text">{{errorText}}</text>
 				<text class="state-action">点击重试</text>
 			</view>
+			<hg-empty
+				v-else-if="items.length == 0"
+				mark="榜"
+				title="暂无榜单"
+				desc="稍后再来看看"
+				action="重新加载"
+				@action="reload"
+			></hg-empty>
 			<view v-else>
 				<view v-for="item in items" :key="item.videoId" class="rank-item" @click="openVideo(item.videoId)">
 					<text class="rank-no" :class="item.rank <= 3 ? 'rank-top' : ''">{{item.rank}}</text>
 					<hg-cover :src="item.cover" :width="72" :height="96" :radius="6"></hg-cover>
 					<view class="rank-meta">
-						<text class="rank-title">{{item.title}}</text>
+						<text class="rank-title" max-lines="2">{{item.title}}</text>
 						<text class="rank-sub">{{item.cateName}} · {{item.episodeCount}}集 · {{item.isFinished ? '已完结' : '连载中'}}</text>
-						<text class="rank-metric">{{item.metricLabel}} {{item.metricValue}}</text>
+						<text class="rank-metric">{{metricText(item)}}</text>
 					</view>
 					<text class="rank-score">{{item.score > 0 ? item.score.toFixed(1) : '-'}}</text>
 				</view>
@@ -41,6 +49,48 @@
 		uni.navigateTo({
 			url: '/pages/detail/detail?id=' + encodeURIComponent(id)
 		})
+	}
+
+	/** 热度展示：过万缩写，避免 label+裸数字重复 */
+	function formatMetricValue(v: number): string {
+		if (v <= 0) {
+			return ''
+		}
+		if (v >= 100000000) {
+			return (v / 100000000).toFixed(1) + '亿'
+		}
+		if (v >= 10000) {
+			const w = v / 10000
+			if (w >= 100) {
+				return Math.floor(w).toString() + '万'
+			}
+			return w.toFixed(1) + '万'
+		}
+		if (v == Math.floor(v)) {
+			return Math.floor(v).toString()
+		}
+		return v.toFixed(1)
+	}
+
+	function metricText(item: RankItem): string {
+		const label = item.metricLabel.length > 0 ? item.metricLabel : '热度'
+		// API 若已把数值写进 label（含数字/万/亿），不再拼 metricValue
+		let hasNum = false
+		for (let i = 0; i < label.length; i++) {
+			const ch = label.substring(i, i + 1)
+			if ((ch >= '0' && ch <= '9') || ch == '万' || ch == '亿') {
+				hasNum = true
+				break
+			}
+		}
+		if (hasNum) {
+			return label
+		}
+		const val = formatMetricValue(item.metricValue)
+		if (val.length == 0) {
+			return label
+		}
+		return label + ' ' + val
 	}
 
 	async function reload() {
@@ -69,11 +119,11 @@
 <style>
 	.page {
 		flex: 1;
-		background-color: #12141a;
+		background-color: var(--hg-bg-page);
 	}
 
 	.page-inner {
-		padding: 12px 14px 24px 14px;
+		padding: 12px 16px 24px 16px;
 	}
 
 	.state-box {
@@ -82,13 +132,13 @@
 	}
 
 	.state-text {
-		color: #9aa0aa;
+		color: var(--hg-text-3);
 		font-size: 14px;
 	}
 
 	.state-action {
 		margin-top: 8px;
-		color: #e8c27a;
+		color: var(--hg-gold);
 		font-size: 13px;
 	}
 
@@ -99,16 +149,16 @@
 	}
 
 	.rank-no {
-		width: 28px;
-		color: #8a8e96;
-		font-size: 18px;
+		width: 36px;
+		color: var(--hg-text-3);
+		font-size: 16px;
 		font-weight: bold;
 		text-align: center;
 		margin-right: 6px;
 	}
 
 	.rank-top {
-		color: #e8c27a;
+		color: var(--hg-gold);
 	}
 
 	.rank-meta {
@@ -118,25 +168,25 @@
 	}
 
 	.rank-title {
-		color: #f2f2f2;
+		color: var(--hg-text);
 		font-size: 15px;
 		text-overflow: ellipsis;
 	}
 
 	.rank-sub {
 		margin-top: 4px;
-		color: #8a8e96;
+		color: var(--hg-text-3);
 		font-size: 12px;
 	}
 
 	.rank-metric {
 		margin-top: 4px;
-		color: #c4a36a;
+		color: var(--hg-gold-dim);
 		font-size: 12px;
 	}
 
 	.rank-score {
-		color: #f5c451;
+		color: var(--hg-gold);
 		font-size: 16px;
 		font-weight: bold;
 	}
