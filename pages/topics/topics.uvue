@@ -1,21 +1,25 @@
 <template>
-	<!-- #ifdef APP -->
-	<scroll-view class="page" direction="vertical" @scrolltolower="loadMore">
-	<!-- #endif -->
-		<view class="page-inner">
+	<list-view class="page" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+		<list-item v-if="loading && items.length == 0" class="list-head">
 			<!-- #ifdef APP-IOS -->
-			<hg-skeleton v-if="loading && items.length == 0" kind="list"></hg-skeleton>
+			<hg-skeleton kind="list"></hg-skeleton>
 			<!-- #endif -->
 			<!-- #ifndef APP-IOS -->
-			<view v-if="loading && items.length == 0" class="state-box">
+			<view class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
 			<!-- #endif -->
-			<view v-else-if="errorText.length > 0 && items.length == 0" class="state-box" @click="reload">
+		</list-item>
+		<list-item v-else-if="errorText.length > 0 && items.length == 0" class="list-head">
+			<view class="state-box" @click="reload">
 				<text class="state-text">{{errorText}}</text>
 			</view>
-			<hg-empty v-if="!loading && errorText.length == 0 && items.length == 0" mark="辑" title="暂无专题"></hg-empty>
-			<view v-for="it in items" :key="it.id" class="card" hover-class="card-hover" @click="openTopic(it.slug, it.title)">
+		</list-item>
+		<list-item v-else-if="items.length == 0" class="list-head">
+			<hg-empty mark="辑" title="暂无专题"></hg-empty>
+		</list-item>
+		<list-item v-for="it in items" :key="it.id" class="list-cell">
+			<view class="card" hover-class="card-hover" @click="openTopic(it.slug, it.title)">
 				<hg-cover :src="it.cover" :width="110" :height="70" :radius="8"></hg-cover>
 				<view class="meta">
 					<text class="title" max-lines="2">{{it.title}}</text>
@@ -23,11 +27,11 @@
 					<text class="intro" max-lines="2">{{it.intro}}</text>
 				</view>
 			</view>
+		</list-item>
+		<list-item class="list-foot">
 			<text v-if="loadingMore" class="footer">加载更多…</text>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+		</list-item>
+	</list-view>
 </template>
 
 <script setup lang="uts">
@@ -86,7 +90,9 @@
 
 <style>
 	.page { flex: 1; background-color: var(--hg-bg-page); }
-	.page-inner { padding: 14px 16px 28px 16px; }
+	.list-head { padding: 14px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 	.state-box { padding-top: 72px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.card {

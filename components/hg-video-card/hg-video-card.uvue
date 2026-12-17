@@ -1,7 +1,7 @@
 <template>
-	<view class="card" :class="tight ? 'card-tight' : ''" :style="{ width: coverW + 'px' }" hover-class="card-hover" @click="onTap">
+	<view class="card" :style="{ width: coverW + 'px', marginRight: tight ? '0px' : '12px' }" hover-class="card-hover" @click="onTap">
 		<view class="card-cover-wrap" :style="{ width: coverW + 'px', height: coverH + 'px' }">
-			<hg-cover :src="cover" :width="coverW" :height="coverH" :radius="10"></hg-cover>
+			<hg-cover :src="cover" :priority="priority" :width="coverW" :height="coverH" :radius="10"></hg-cover>
 			<view v-if="badge.length > 0" class="card-badge">
 				<text class="card-badge-text">{{badge}}</text>
 			</view>
@@ -9,7 +9,8 @@
 				<text class="card-score-text">{{scoreText}}</text>
 			</view>
 		</view>
-		<text class="card-title" max-lines="2">{{title}}</text>
+		<text v-if="compact" class="card-title card-title-compact" max-lines="1">{{title}}</text>
+		<text v-else class="card-title" max-lines="2">{{title}}</text>
 		<text v-if="sub.length > 0" class="card-sub" max-lines="1">{{sub}}</text>
 	</view>
 </template>
@@ -19,6 +20,7 @@
 		id: { type: String, default: '' },
 		title: { type: String, default: '' },
 		cover: { type: String, default: '' },
+		priority: { type: Number, default: 1 },
 		score: { type: Number, default: 0 },
 		badge: { type: String, default: '' },
 		sub: { type: String, default: '' },
@@ -26,7 +28,8 @@
 		coverW: { type: Number, default: 120 },
 		coverH: { type: Number, default: 160 },
 		/** 网格内去掉右边距 */
-		tight: { type: Boolean, default: false }
+		tight: { type: Boolean, default: false },
+		compact: { type: Boolean, default: false }
 	})
 
 	const scoreText = computed((): string => {
@@ -99,12 +102,7 @@
 	}
 
 	.card {
-		margin-right: 12px;
 		flex-shrink: 0;
-	}
-
-	.card-tight {
-		margin-right: 0;
 	}
 
 	.card-hover {
@@ -134,14 +132,14 @@
 
 	.card-badge-text {
 		color: #ffffff;
-		font-size: 10px;
+		font-size: 11px;
 	}
 
 	.card-score {
 		position: absolute;
 		right: 6px;
 		bottom: 6px;
-		background-color: var(--hg-overlay-on-cover);
+		background-color: rgba(0, 0, 0, 0.78);
 		padding-left: 6px;
 		padding-right: 6px;
 		padding-top: 2px;
@@ -150,30 +148,34 @@
 	}
 
 	.card-score-text {
-		color: var(--hg-gold);
-		font-size: 11px;
+		color: #FFD477;
+		font-size: 12px;
 		font-weight: bold;
 	}
 
 	.card-title {
 		margin-top: 8px;
 		color: var(--hg-text);
-		font-size: 13px;
+		font-size: 14px;
+		line-height: 19px;
+		height: 38px;
 		text-overflow: ellipsis;
+	}
+
+	.card-title-compact {
+		margin-top: 6px;
+		height: 19px;
 	}
 
 	.card-sub {
 		margin-top: 3px;
+		line-height: 16px;
 		color: var(--hg-text-3);
-		font-size: 11px;
+		font-size: 12px;
 		text-overflow: ellipsis;
 	}
 
 	/* #ifdef APP-IOS */
-	/* HIG 3.5：正文/标签不低于 11pt */
-	.card-badge-text {
-		font-size: 11px;
-	}
 	.card-badge {
 		padding-left: 8px;
 		padding-right: 8px;

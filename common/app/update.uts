@@ -12,8 +12,14 @@ export function hasAppUpdate(): boolean {
 	return updateAvailable
 }
 
-export function onAppUpdateFlagChange(fn: UpdateFlagFn): void {
+export function onAppUpdateFlagChange(fn: UpdateFlagFn): () => void {
 	updateFlagListeners.push(fn)
+	return () => {
+		const index = updateFlagListeners.indexOf(fn)
+		if (index >= 0) {
+			updateFlagListeners.splice(index, 1)
+		}
+	}
 }
 
 /**
@@ -50,8 +56,9 @@ function setUpdateAvailable(v: boolean) {
 		return
 	}
 	updateAvailable = v
-	for (let i = 0; i < updateFlagListeners.length; i++) {
-		updateFlagListeners[i]()
+	const listeners = updateFlagListeners.slice(0)
+	for (let i = 0; i < listeners.length; i++) {
+		listeners[i]()
 	}
 }
 

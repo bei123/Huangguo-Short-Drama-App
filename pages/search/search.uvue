@@ -1,13 +1,19 @@
 <template>
 	<view class="page">
+		<!-- #ifdef APP -->
+		<view :style="safeStyle"></view>
+		<!-- #endif -->
 		<view class="search-bar">
+			<view class="back-btn" hover-class="back-pressed" @click="goBack">
+				<text class="back-icon">‹</text>
+			</view>
 			<view class="search-box">
 				<input
 					class="search-input"
 					type="text"
 					:value="keyword"
 					placeholder="搜索短剧 / 演员 / 标签"
-					placeholder-style="color:var(--hg-text-4)"
+					placeholder-style="color:var(--hg-text-3)"
 					confirm-type="search"
 					@input="onInput"
 					@confirm="doSearch"
@@ -18,10 +24,8 @@
 			</view>
 		</view>
 
-		<!-- #ifdef APP -->
-		<scroll-view class="body" direction="vertical" @scrolltolower="loadMore">
-		<!-- #endif -->
-			<view class="body-inner" :style="bodyPadStyle">
+		<list-view class="body" direction="vertical" @scrolltolower="loadMore">
+			<list-item class="list-head">
 				<template v-if="!searched">
 					<template v-if="recentWords.length > 0">
 						<view class="group-head">
@@ -72,8 +76,11 @@
 						action="清除重试"
 						@action="clearSearch"
 					></hg-empty>
-					<view v-else class="result-list">
-						<view v-for="item in items" :key="item.id" class="result-item" @click="openVideo(item.id)">
+					</template>
+			</list-item>
+			<template v-if="searched">
+				<list-item v-for="item in items" :key="item.id" class="list-cell">
+						<view class="result-item" @click="openVideo(item.id)">
 							<hg-cover :src="item.cover" :width="84" :height="112" :radius="8"></hg-cover>
 							<view class="result-meta">
 								<text class="result-title" max-lines="2">{{item.title}}</text>
@@ -81,14 +88,14 @@
 								<text class="result-desc" max-lines="2">{{item.desc}}</text>
 							</view>
 						</view>
+						</list-item>
+				<list-item>
 						<text v-if="loadingMore" class="footer-tip">加载更多…</text>
 						<text v-else-if="!hasMore && items.length > 0" class="footer-tip">没有更多了</text>
-					</view>
-				</template>
-			</view>
-		<!-- #ifdef APP -->
-		</scroll-view>
-		<!-- #endif -->
+				</list-item>
+			</template>
+			<list-item :style="bodyPadStyle"></list-item>
+		</list-view>
 	</view>
 </template>
 
@@ -97,15 +104,17 @@
 	import { fetchHotTags, fetchSuggest } from '../../common/api/content.uts'
 	import { VideoCard } from '../../common/models/video.uts'
 	import { TagHot } from '../../common/models/extra.uts'
-	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
-	import { refreshLayout, pagePadBottomStyle } from '../../common/ui/layout.uts'
+	import { uninstallLiquidTabBar } from '../../common/ui/liquid-tab.uts'
+	import { refreshLayout, getSafeTop, getSafeBottom } from '../../common/ui/layout.uts'
 
 	refreshLayout()
-	const bodyPadStyle = ref(pagePadBottomStyle(4, 16))
+	const safeStyle = ref('height:' + getSafeTop() + 'px')
+	const bodyPadStyle = ref('padding-bottom:' + (getSafeBottom() + 20) + 'px')
 
 	function syncLayoutStyles() {
 		refreshLayout()
-		bodyPadStyle.value = pagePadBottomStyle(4, 16)
+		safeStyle.value = 'height:' + getSafeTop() + 'px'
+		bodyPadStyle.value = 'padding-bottom:' + (getSafeBottom() + 20) + 'px'
 	}
 
 	const RECENT_KEY = 'hg_search_recent'
@@ -177,21 +186,29 @@
 		return page.value < pages.value
 	})
 
+	let searchVersion = 0
+	let submitted = ''
 	let suggestTimer: number = 0
+
+	function invalidateSearch() {
+		searchVersion++
+		suggestSeq.value++
+		if (suggestTimer != 0) clearTimeout(suggestTimer)
+		suggestTimer = 0
+		loading.value = false
+		loadingMore.value = false
+	}
+
 	function onInput(e: UniInputEvent) {
+		invalidateSearch()
 		keyword.value = e.detail.value
 		searched.value = false
 		const q = keyword.value.trim()
-		if (suggestTimer != 0) {
-			clearTimeout(suggestTimer)
-			suggestTimer = 0
-		}
 		if (q.length < 1) {
 			suggestWords.value = [] as string[]
 			suggestVideos.value = [] as VideoCard[]
 			return
 		}
-		suggestSeq.value = suggestSeq.value + 1
 		const seq = suggestSeq.value
 		suggestTimer = setTimeout(() => {
 			suggestTimer = 0
@@ -209,6 +226,7 @@
 	}
 
 	function clearSearch() {
+		invalidateSearch()
 		searched.value = false
 		items.value = [] as VideoCard[]
 		errorText.value = ''
@@ -237,6 +255,11 @@
 			uni.showToast({ title: '请输入关键词', icon: 'none' })
 			return
 		}
+		if (loading.value && submitted == q) return
+		invalidateSearch()
+		const version = searchVersion
+		if (submitted != q) items.value = [] as VideoCard[]
+		submitted = q
 		saveRecent(q)
 		searched.value = true
 		loading.value = true
@@ -245,14 +268,16 @@
 		// 保留旧结果直到新结果回来，减少闪烁
 		try {
 			const res = await fetchSearch(q, 1)
+			if (version != searchVersion) return
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
 		} catch (e) {
+			if (version != searchVersion) return
 			errorText.value = '搜索失败，请稍后再试'
 			console.log('[search] fail ' + e)
 		} finally {
-			loading.value = false
+			if (version == searchVersion) loading.value = false
 		}
 	}
 
@@ -260,10 +285,12 @@
 		if (!searched.value || !hasMore.value || loadingMore.value || loading.value) {
 			return
 		}
+		const version = searchVersion
 		loadingMore.value = true
 		try {
 			const next = page.value + 1
-			const res = await fetchSearch(keyword.value.trim(), next)
+			const res = await fetchSearch(submitted, next)
+			if (version != searchVersion) return
 			const merged = items.value.slice(0)
 			for (let i = 0; i < res.items.length; i++) {
 				merged.push(res.items[i])
@@ -274,7 +301,7 @@
 		} catch (e) {
 			console.log('[search] more fail ' + e)
 		} finally {
-			loadingMore.value = false
+			if (version == searchVersion) loadingMore.value = false
 		}
 	}
 
@@ -290,10 +317,26 @@
 		}).catch((_) => { })
 	})
 
+	function goBack() {
+		if (getCurrentPages().length > 1) {
+			uni.navigateBack({ delta: 1 })
+		} else {
+			uni.switchTab({ url: '/pages/home/home' })
+		}
+	}
+
+	onUnload(() => {
+		invalidateSearch()
+	})
+
+	onResize(() => {
+		syncLayoutStyles()
+	})
+
 	onShow(() => {
 		syncLayoutStyles()
 		try {
-			syncLiquidTabIndex('/pages/search/search')
+			uninstallLiquidTabBar()
 		} catch (_) { }
 	})
 </script>
@@ -303,9 +346,17 @@
 	.search-bar {
 		flex-direction: row;
 		align-items: center;
-		padding: 12px 16px;
+		padding: 12px 16px 12px 0;
 		background-color: var(--hg-bg-page);
 	}
+	.back-btn {
+		width: 44px;
+		height: 44px;
+		align-items: center;
+		justify-content: center;
+	}
+	.back-icon { font-size: 32px; line-height: 40px; color: var(--hg-text); }
+	.back-pressed { opacity: 0.55; }
 	.search-box {
 		flex: 1;
 		height: 44px;
@@ -340,7 +391,9 @@
 		font-weight: bold;
 	}
 	.body { flex: 1; }
-	.body-inner { padding: 4px 16px 20px 16px; }
+	.list-head { padding: 4px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 	.group-head {
 		flex-direction: row;
 		align-items: center;

@@ -1,0 +1,133 @@
+import { VideoCard, EpisodeItem } from '../models/video.uts'
+import { fetchFeedRecommend } from '../api/content.uts'
+import { takeFeedRecommendPrefetch } from './feed-prefetch.uts'
+
+export type SwipeItem = {
+	id: string
+	title: string
+	cover: string
+	score: number
+	episodeCount: number
+	ep: number
+	playUrl: string
+	playLoading: boolean
+	requestId: number
+	playError: string
+	liked: boolean
+	collected: boolean
+}
+
+export type SwipeFeed = {
+	list: SwipeItem[]
+	start: number
+	pages: number
+}
+
+// 列表裁剪后下标会改变，按请求编号定位，重试或淘汰后旧结果自然失效。
+export function pendingIndex(list: SwipeItem[], requestId: number): number {
+	if (requestId <= 0) { return -1 }
+	for (let i = 0; i < list.length; i++) {
+		if (list[i].playLoading && list[i].requestId == requestId) { return i }
+	}
+	return -1
+}
+
+export function shuffleItems(list: SwipeItem[]): SwipeItem[] {
+	const arr = list.slice(0)
+	const n = arr.length
+	for (let i = n - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1))
+		const tmp = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+	}
+	return arr
+}
+
+function randomPage(totalPages: number): number {
+	if (totalPages <= 1) {
+		return 1
+	}
+	return 1 + Math.floor(Math.random() * totalPages)
+}
+
+export function cardToItem(c: VideoCard): SwipeItem {
+	return {
+		id: c.id,
+		title: c.title,
+		cover: c.cover,
+		score: c.score,
+		episodeCount: c.episodeCount,
+		ep: 1,
+		playUrl: '',
+		playLoading: false,
+		requestId: 0,
+		playError: '',
+		liked: false,
+		collected: false
+	} as SwipeItem
+}
+
+export function episodeToItem(detailId: string, title: string, cover: string, score: number, total: number, ep: EpisodeItem, liked: boolean, collected: boolean): SwipeItem {
+	return {
+		id: detailId,
+		title: title,
+		cover: cover,
+		score: score,
+		episodeCount: total,
+		ep: ep.epNum,
+		playUrl: '',
+		playLoading: false,
+		requestId: 0,
+		playError: ep.locked ? '本集未解锁' : '',
+		liked: liked,
+		collected: collected
+	} as SwipeItem
+}
+
+function packFeed(resItems: VideoCard[], start: number, pages: number): SwipeFeed {
+	const raw: SwipeItem[] = [] as SwipeItem[]
+	for (let i = 0; i < resItems.length; i++) {
+		raw.push(cardToItem(resItems[i]))
+	}
+	return { list: shuffleItems(raw), start: start, pages: pages } as SwipeFeed
+}
+
+export async function fetchRandomFeed(knownPages: number): Promise<SwipeFeed> {
+	let cachedFeedPages = knownPages
+	// 冷启动不知道总页数：先探第 1 页拿 pages，再随机跳页（与旧逻辑一致）
+	if (cachedFeedPages <= 1) {
+		// 优先吃启动预取，避免再打一枪 /api/feed/recommend?page=1
+		const pref = await takeFeedRecommendPrefetch()
+		const probe = pref != null ? pref! : await fetchFeedRecommend(1)
+		if (probe.pages > 0) {
+			cachedFeedPages = probe.pages
+		}
+		const start = randomPage(cachedFeedPages)
+		if (start == 1) {
+			return packFeed(probe.items, 1, cachedFeedPages)
+		}
+		const res = await fetchFeedRecommend(start)
+		if (res.pages > 0) {
+			cachedFeedPages = res.pages
+		}
+		if (res.items.length == 0) {
+			return packFeed(probe.items, 1, cachedFeedPages)
+		}
+		return packFeed(res.items, start, cachedFeedPages)
+	}
+	// 已有页数：只打一枪随机页
+	const start = randomPage(cachedFeedPages)
+	let res = await fetchFeedRecommend(start)
+	if (res.pages > 0) {
+		cachedFeedPages = res.pages
+	}
+	if (res.items.length == 0 && start != 1) {
+		res = await fetchFeedRecommend(1)
+		if (res.pages > 0) {
+			cachedFeedPages = res.pages
+		}
+		return packFeed(res.items, 1, cachedFeedPages)
+	}
+	return packFeed(res.items, start, cachedFeedPages)
+}

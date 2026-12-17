@@ -22,19 +22,20 @@
 			:style="fullStyle"
 			:vertical="true"
 			:circular="false"
-			:current="current"
+			:current="current - windowStart"
 			:duration="260"
 			:disable-touch="speedBoost || seeking || commentOpen"
-			@change="onSwiperChange"
+			@change="onWindowChange"
 		>
-			<swiper-item v-for="(item, idx) in items" :key="item.id + '_' + item.ep">
+			<swiper-item v-for="slot in visibleSlides" :key="(seriesMode ? 'series_' : 'feed_') + slot.data.id + '_' + slot.data.ep">
 				<view class="slide" :style="fullStyle">
 					<!-- 封面只解当前±1；底层垫色避免纯黑闪屏 -->
 					<view class="cover-layer">
 						<view class="cover-fallback"></view>
 						<hg-cover
-							v-if="shouldShowCover(idx)"
-							:src="item.cover"
+							v-if="shouldShowCover(slot.index)"
+							:src="slot.data.cover"
+							:priority="slot.index == current ? 4 : 2"
 							:width="winW"
 							:height="winH"
 							:radius="0"
@@ -42,34 +43,37 @@
 					</view>
 
 					<video
-						v-if="pageVisible && shouldMountVideo(idx) && item.playUrl.length > 0"
+						v-if="pageVisible && shouldMountVideo(slot.index) && slot.data.playUrl.length > 0"
 						class="player"
-						:id="'swipeVideo' + idx"
-						:src="item.playUrl"
-						:initial-time="idx == current ? videoInitialTime : 0"
-						:autoplay="idx == current && !paused"
+						:id="swipePlayerId(slot.index)"
+						:src="slot.data.playUrl"
+						:initial-time="slot.index == current ? videoInitialTime : 0"
+						:autoplay="slot.index == current && !paused"
 						:loop="true"
 						:controls="false"
 						:show-center-play-btn="false"
 						:enable-progress-gesture="false"
-						:muted="idx != current"
+						:muted="slot.index != current"
 						:http-cache="true"
 						object-fit="contain"
-						@play="onPlay(idx)"
-						@pause="onPause(idx)"
-						@error="onPlayError(idx)"
-						@timeupdate="onTimeUpdate(idx, $event)"
+						@loadedmetadata="onVideoReady(slot.index, $event)"
+						@play="onPlay(slot.index, $event)"
+						@pause="onPause(slot.index)"
+						@error="onPlayError(slot.index, $event)"
+						@timeupdate="onTimeUpdate(slot.index, $event)"
 					></video>
+
+					<view v-if="slot.index == current && !speedBoost && !seeking" class="info-shade"></view>
 
 					<!-- 透明手势层：短触暂停、长按倍速（不用 click，避免与 longpress 互斥） -->
 					<view
-						v-if="idx == current && !commentOpen"
+						v-if="slot.index == current && !commentOpen"
 						class="tap-layer"
 						@touchstart="onGestureStart"
 						@touchmove="onGestureMove"
-						@touchend="onGestureEnd(idx)"
+						@touchend="onGestureEnd(slot.index)"
 						@touchcancel="onGestureCancel"
-						@longpress="onLongPressSpeed(idx)"
+						@longpress="onLongPressSpeed(slot.index)"
 					></view>
 
 					<!-- 顶栏：剧集模式可返回推荐流 -->
@@ -82,43 +86,49 @@
 					</view>
 
 					<!-- 长按倍速提示：顶栏下方居中，不挡画面主体 -->
-					<view v-if="idx == current && speedBoost" class="speed-badge" :style="speedBadgeStyle">
+					<view v-if="slot.index == current && speedBoost" class="speed-badge" :style="speedBadgeStyle">
 						<text class="speed-badge-text">2×</text>
 					</view>
 
 					<!-- 暂停指示 -->
-					<view v-if="idx == current && paused && !speedBoost && !seeking && item.playUrl.length > 0" class="pause-badge">
+					<view v-if="slot.index == current && paused && !speedBoost && !seeking && slot.data.playUrl.length > 0" class="pause-badge">
 						<text class="pause-icon">▶</text>
 					</view>
 
 					<!-- 加载 / 错误：半透明胶囊，不挡封面 -->
-					<view v-if="idx == current && (item.playLoading || item.playError.length > 0)" class="center-tip">
-						<text class="center-tip-text">{{item.playLoading ? '即将开播…' : item.playError}}</text>
-						<text v-if="item.playError.length > 0" class="center-tip-sub" @click.stop="retryPlay(idx)">点此重试</text>
+					<view v-if="slot.index == current && (slot.data.playLoading || slot.data.playError.length > 0)" class="center-tip">
+						<text class="center-tip-text">{{slot.data.playLoading ? '即将开播…' : slot.data.playError}}</text>
+						<text v-if="slot.data.playError.length > 0" class="center-tip-sub" @click.stop="retryPlay(slot.index)">点此重试</text>
 					</view>
 
 					<!-- 左下标题：倍速 / 拖进度时隐藏，避免挡住预览 -->
-					<view v-if="!(idx == current && (speedBoost || seeking))" class="hud-info" :style="hudInfoStyle">
-						<text class="badge-ep" v-if="item.episodeCount > 0">第 {{item.ep}} / {{item.episodeCount}} 集</text>
-						<text class="title" max-lines="2">{{item.title}}</text>
-						<text class="meta">{{metaLine(item)}}</text>
+					<view v-if="!(slot.index == current && (speedBoost || seeking))" class="hud-info" :style="hudInfoStyle">
+						<text class="badge-ep" v-if="slot.data.episodeCount > 0">第 {{slot.data.ep}} / {{slot.data.episodeCount}} 集</text>
+						<text class="title" max-lines="2">{{slot.data.title}}</text>
+						<text class="meta" max-lines="1">{{metaLine(slot.data)}}</text>
 					</view>
 
 					<!-- 右侧四按钮：倍速 / 拖进度时隐藏 -->
-					<view v-if="!(idx == current && (speedBoost || seeking))" class="hud-actions" :style="hudActionsStyle">
-						<view class="act" :class="item.liked ? 'act-active' : ''" hover-class="act-press" @click.stop="toggleLike(idx)">
-							<text class="act-mark act-icon" :class="item.liked ? 'act-mark-like' : ''">{{item.liked ? '♥' : '♡'}}</text>
-							<text class="act-label">{{item.liked ? '已赞' : '点赞'}}</text>
+					<view v-if="!(slot.index == current && (speedBoost || seeking))" class="hud-actions" :style="hudActionsStyle">
+						<view class="act" :class="slot.data.liked ? 'act-active' : ''" hover-class="act-press" @click.stop="toggleLike(slot.index)">
+							<view class="act-mark act-mark-img" :class="slot.data.liked ? 'act-mark-like' : ''">
+								<image class="act-img" :src="slot.data.liked ? '/static/quick/like-on.png' : '/static/quick/like.png'" mode="aspectFit"></image>
+							</view>
+							<text class="act-label">{{slot.data.liked ? '已赞' : '点赞'}}</text>
 						</view>
-						<view class="act" :class="item.collected ? 'act-active' : ''" hover-class="act-press" @click.stop="toggleCollect(idx)">
-							<text class="act-mark act-icon" :class="item.collected ? 'act-mark-star' : ''">{{item.collected ? '★' : '☆'}}</text>
-							<text class="act-label">{{item.collected ? '已藏' : '收藏'}}</text>
+						<view class="act" :class="slot.data.collected ? 'act-active' : ''" hover-class="act-press" @click.stop="toggleCollect(slot.index)">
+							<view class="act-mark act-mark-img" :class="slot.data.collected ? 'act-mark-star' : ''">
+								<image class="act-img" :src="slot.data.collected ? '/static/quick/star-on.png' : '/static/quick/star.png'" mode="aspectFit"></image>
+							</view>
+							<text class="act-label">{{slot.data.collected ? '已藏' : '收藏'}}</text>
 						</view>
-						<view class="act" hover-class="act-press" @click.stop="openComments(idx)">
-							<text class="act-mark act-icon">💬</text>
+						<view class="act" hover-class="act-press" @click.stop="openComments(slot.index)">
+							<view class="act-mark act-mark-img">
+								<image class="act-img" src="/static/quick/comment.png" mode="aspectFit"></image>
+							</view>
 							<text class="act-label">评论</text>
 						</view>
-						<view class="act" hover-class="act-press" @click.stop="onSeriesAction(idx)">
+						<view class="act" hover-class="act-press" @click.stop="onSeriesAction(slot.index)">
 							<view class="act-mark act-mark-gold act-mark-img">
 								<image
 									class="act-img"
@@ -132,7 +142,7 @@
 
 					<!-- 底进度：默认极淡细线，拖动时再展开 -->
 					<view
-						v-if="idx == current && item.playUrl.length > 0 && !speedBoost"
+						v-if="slot.index == current && slot.data.playUrl.length > 0 && !speedBoost"
 						class="prog-wrap"
 						:class="seeking ? 'prog-wrap-on' : ''"
 						:style="progWrapStyle"
@@ -143,7 +153,8 @@
 					>
 						<view v-if="seeking" class="seek-preview" :style="seekPreviewStyle">
 							<view class="seek-preview-frame">
-								<hg-cover :src="item.cover" :width="PREVIEW_W" :height="PREVIEW_H" :radius="6"></hg-cover>
+								<hg-cover :src="slot.data.cover"
+							:priority="slot.index == current ? 4 : 2" :width="PREVIEW_W" :height="PREVIEW_H" :radius="6"></hg-cover>
 							</view>
 							<text class="seek-preview-time">{{seekPreviewTimeText}} / {{formatTime(playDuration)}}</text>
 						</view>
@@ -159,7 +170,7 @@
 					</view>
 
 					<!-- 首屏上滑提示 -->
-					<view v-if="idx == 0 && showSwipeHint" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
+					<view v-if="slot.index == 0 && showSwipeHint" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
 						<text class="swipe-hint-text">{{seriesMode ? '上滑切换下一集 · 长按 2 倍速' : '上滑切换 · 长按 2 倍速'}}</text>
 					</view>
 				</view>
@@ -197,24 +208,29 @@
 					<text class="cmt-title">评论 {{commentTotal > 0 ? ('' + commentTotal) : ''}}</text>
 					<text class="cmt-close" @click="closeComments">关闭</text>
 				</view>
-				<scroll-view
+				<list-view
 					class="cmt-scroll"
 					:style="cmtScrollStyle"
 					direction="vertical"
 					:show-scrollbar="true"
 					@scrolltolower="loadMoreComments"
 				>
+					<list-item>
 					<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
 						<text class="cmt-empty-text">加载中…</text>
 					</view>
 					<view v-else-if="comments.length == 0" class="cmt-empty">
 						<text class="cmt-empty-text">还没有评论，来抢沙发</text>
 					</view>
-					<view v-for="c in comments" :key="c.id" class="cmt-item">
+					</list-item>
+					<list-item v-for="c in comments" :key="c.id">
+						<view class="cmt-item">
 						<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
 						<text class="cmt-text">{{c.text}}</text>
 						<text class="cmt-time">{{c.createdAt}}</text>
 					</view>
+					</list-item>
+					<list-item>
 					<view v-if="commentLoadingMore" class="cmt-foot">
 						<text class="cmt-foot-text">加载更多…</text>
 					</view>
@@ -222,7 +238,8 @@
 						<text class="cmt-foot-text">没有更多了</text>
 					</view>
 					<view class="cmt-scroll-pad"></view>
-				</scroll-view>
+					</list-item>
+				</list-view>
 				<view class="cmt-input-row" :style="cmtInputPadStyle">
 					<input
 						class="cmt-input"
@@ -247,11 +264,11 @@
 	import { fetchFeedRecommend } from '../../common/api/content.uts'
 	import { fetchPlayback, fetchVideoDetail } from '../../common/api/huangguo.uts'
 	import { likeVideo, collectVideo, syncHistory, visitVideo, fetchComments, postComment } from '../../common/api/interact.uts'
-	import { VideoCard, EpisodeItem } from '../../common/models/video.uts'
+	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
+	import { SwipeItem, cardToItem, episodeToItem, shuffleItems, fetchRandomFeed, pendingIndex } from '../../common/playback/swipe-feed.uts'
 	import { CommentItem } from '../../common/models/extra.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
-	import { takeFeedRecommendPrefetch } from '../../common/playback/feed-prefetch.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { colorMask } from '../../common/ui/theme.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
@@ -261,20 +278,6 @@
 		DUR_HINT_IN,
 		afterFrame, afterMs, clearTimer
 	} from '../../common/ui/motion.uts'
-
-	type SwipeItem = {
-		id: string
-		title: string
-		cover: string
-		score: number
-		episodeCount: number
-		ep: number
-		playUrl: string
-		playLoading: boolean
-		playError: string
-		liked: boolean
-		collected: boolean
-	}
 
 	refreshLayout()
 	const winW = ref(getWindowWidth())
@@ -287,7 +290,7 @@
 	/** 默认细线占位矮，HUD 更贴底；拖动时视觉加厚但不抬 HUD */
 	const PROG_BLOCK_H = 28
 	/** 左下标题块预估高度，上滑提示需抬到其上方 */
-	const HUD_INFO_H = 76
+	const HUD_INFO_H = 110
 	const progWrapStyle = ref('bottom:' + getTabBottomGap() + 'px')
 	const hudActionsStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
 	const hudInfoStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
@@ -343,6 +346,36 @@
 	const current = ref(0)
 	/** false=推荐流；true=某部剧的分集竖滑 */
 	const seriesMode = ref(false)
+	type SlideSlot = { index: number, data: SwipeItem }
+	const windowStart = ref(0)
+	const SERIES_SIZE = 15
+	const visibleSlides = computed((): SlideSlot[] => {
+		const out: SlideSlot[] = []
+		const list = items.value
+		const start = windowStart.value
+		const end = seriesMode.value ? Math.min(list.length, start + SERIES_SIZE) : list.length
+		for (let i = start; i < end; i++) out.push({ index: i, data: list[i] } as SlideSlot)
+		return out
+	})
+
+	// 保留完整集数和绝对下标，仅在接近窗口边缘时移动渲染区。
+	function centerSeries(index: number) {
+		const last = Math.max(0, items.value.length - SERIES_SIZE)
+		windowStart.value = Math.min(last, Math.max(0, index - 7))
+	}
+
+	const preloadNext = ref(true)
+	let prefetchDepth = 2
+	function updateNetworkBudget() {
+		uni.getNetworkType({
+			success: (res) => {
+				const kind = res.networkType
+				const slow = kind == 'none' || kind == '2g' || kind == '3g'
+				preloadNext.value = !slow
+				prefetchDepth = slow ? 0 : (kind == 'wifi' || kind == '5g' ? 2 : 1)
+			}
+		})
+	}
 	let feedSnapshot: SwipeItem[] = [] as SwipeItem[]
 	let feedCurrent = 0
 	let feedPage = 1
@@ -414,14 +447,21 @@
 	}
 	/** 当前 Tab 是否可见；切走时卸掉 video，彻底停声 */
 	const pageVisible = ref(true)
-	/** 切走前是否在播，回来后自动续播（连看模式用；推荐流每次进 Tab 重新随机） */
+	const playbackTimers = new PlaybackTimers()
+	let requestSerial = 0
+	let listEpoch = 0
+	let openingSeries = false
+	let recorded = ''
+	let commentRequest = 0
+	/** 切走前是否在播；用户手动暂停时仅恢复位置。 */
 	let resumeOnShow = false
 	/** 跳过 onLoad 后的第一次 onShow，避免连拉两次 */
 	let skipNextShowReload = true
 	/** 缓存推荐流总页数，避免每次先打第 1 页探页数 */
 	let cachedFeedPages = 1
 	/** 已出现过的视频 id，加载更多时去重 */
-	let seenIds: string[] = [] as string[]
+	const seenIds = new Set<string>()
+	const seenOrder: string[] = []
 	/** 手势：短触暂停 / 长按倍速 */
 	let gestureActive = false
 	let longPressFired = false
@@ -495,28 +535,6 @@
 
 	function noop() { }
 
-	function formatTime(sec: number): string {
-		if (sec <= 0 || sec != sec) {
-			return '00:00'
-		}
-		const s = Math.floor(sec)
-		const m = Math.floor(s / 60)
-		const r = s % 60
-		const mm = m < 10 ? ('0' + m) : ('' + m)
-		const ss = r < 10 ? ('0' + r) : ('' + r)
-		return mm + ':' + ss
-	}
-
-	function clampSeekRatio(r: number): number {
-		if (r < 0) {
-			return 0
-		}
-		if (r > 1) {
-			return 1
-		}
-		return r
-	}
-
 	function syncSeekPreviewUi(r: number) {
 		const ratio = clampSeekRatio(r)
 		seekUiRatio.value = ratio
@@ -574,6 +592,19 @@
 		}
 	}
 
+	function swipePlayerId(idx: number): string {
+		if (idx < 0 || idx >= items.value.length) { return '' }
+		return 'swipeVideo' + items.value[idx].requestId.toString()
+	}
+
+	function acceptsSwipeEvent(idx: number, e: UniEvent): boolean {
+		if (!pageVisible.value || idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) {
+			return false
+		}
+		const id = e.currentTarget?.id ?? ''
+		return id.length == 0 || id == swipePlayerId(idx)
+	}
+
 	function onProgStart(e: UniTouchEvent) {
 		if (playDuration.value <= 0) {
 			return
@@ -586,7 +617,7 @@
 		const r = ratioFromPageX(touchPageX(e))
 		syncSeekPreviewUi(r)
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.pause()
 		} catch (_) { }
 		haptic('light')
@@ -613,7 +644,7 @@
 		uiPlayCurrent.value = t
 		pendingSeekT = -1
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.seek(t)
 			if (wasPlayingBeforeSeek || !paused.value) {
 				paused.value = false
@@ -629,7 +660,7 @@
 	}
 
 	function onTimeUpdate(idx: number, e: UniVideoTimeUpdateEvent) {
-		if (idx != current.value || seeking.value) {
+		if (idx != current.value || seeking.value || !acceptsSwipeEvent(idx, e)) {
 			return
 		}
 		try {
@@ -667,30 +698,16 @@
 	}
 
 	/** Fisher–Yates 打乱，避免每次同一顺序 */
-	function shuffleItems(list: SwipeItem[]): SwipeItem[] {
-		const arr = list.slice(0)
-		const n = arr.length
-		for (let i = n - 1; i > 0; i--) {
-			const j = Math.floor(Math.random() * (i + 1))
-			const tmp = arr[i]
-			arr[i] = arr[j]
-			arr[j] = tmp
-		}
-		return arr
-	}
-
-	function randomPage(totalPages: number): number {
-		if (totalPages <= 1) {
-			return 1
-		}
-		return 1 + Math.floor(Math.random() * totalPages)
-	}
-
 	function markSeen(list: SwipeItem[]) {
 		for (let i = 0; i < list.length; i++) {
 			const id = list[i].id
-			if (id.length > 0 && seenIds.indexOf(id) < 0) {
-				seenIds.push(id)
+			if (id.length > 0 && !seenIds.has(id)) {
+				seenIds.add(id)
+				seenOrder.push(id)
+				if (seenOrder.length > 600) {
+					const oldest = seenOrder.shift()
+					if (oldest != null) seenIds.delete(oldest)
+				}
 			}
 		}
 	}
@@ -699,7 +716,7 @@
 		const out: SwipeItem[] = [] as SwipeItem[]
 		for (let i = 0; i < list.length; i++) {
 			const it = list[i]
-			if (it.id.length == 0 || seenIds.indexOf(it.id) < 0) {
+			if (it.id.length == 0 || !seenIds.has(it.id)) {
 				out.push(it)
 			}
 		}
@@ -734,6 +751,7 @@
 			ep: src.ep,
 			playUrl: src.playUrl,
 			playLoading: src.playLoading,
+			requestId: src.requestId,
 			playError: src.playError,
 			liked: src.liked,
 			collected: src.collected
@@ -742,42 +760,10 @@
 		items.value[idx] = next
 	}
 
-	function cardToItem(c: VideoCard): SwipeItem {
-		return {
-			id: c.id,
-			title: c.title,
-			cover: c.cover,
-			score: c.score,
-			episodeCount: c.episodeCount,
-			ep: 1,
-			playUrl: '',
-			playLoading: false,
-			playError: '',
-			liked: false,
-			collected: false
-		} as SwipeItem
-	}
-
-	function episodeToItem(detailId: string, title: string, cover: string, score: number, total: number, ep: EpisodeItem, liked: boolean, collected: boolean): SwipeItem {
-		return {
-			id: detailId,
-			title: title,
-			cover: cover,
-			score: score,
-			episodeCount: total,
-			ep: ep.epNum,
-			playUrl: '',
-			playLoading: false,
-			playError: ep.locked ? '本集未解锁' : '',
-			liked: liked,
-			collected: collected
-		} as SwipeItem
-	}
-
 	function shouldMountVideo(idx: number): boolean {
 		const c = current.value
 		// 只挂当前 + 下一条预载；上一条必须卸掉，否则原生播放器不会销毁
-		return idx == c || idx == c + 1
+		return idx == c || (preloadNext.value && idx == c + 1)
 	}
 
 	function shouldShowCover(idx: number): boolean {
@@ -794,11 +780,11 @@
 	}
 
 	function stopVideoAt(idx: number) {
-		if (idx < 0) {
+		if (idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) {
 			return
 		}
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.pause()
 			ctx.seek(0)
 		} catch (_) { }
@@ -806,71 +792,84 @@
 
 	/** 仅暂停，不 seek，保留已缓冲数据（给下一条预载用） */
 	function pauseVideoAt(idx: number) {
-		if (idx < 0) {
+		if (idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) {
 			return
 		}
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.pause()
 		} catch (_) { }
 	}
 
-	/** 停掉其它播放器；下一条只 pause 保留缓冲 */
-	function stopOthers(keep: number) {
-		const n = items.value.length
-		for (let i = 0; i < n; i++) {
-			if (i == keep) {
-				continue
+	// 切换数据源时取消旧列表的分页、延迟播放和未完成的地址请求。
+	function resetListTasks() {
+		listEpoch++
+		loadingMore.value = false
+		playbackTimers.clear()
+		recorded = ''
+		for (let i = 0; i < items.value.length; i++) {
+			if (items.value[i].playLoading) {
+				patchItem(i, (x) => {
+					x.playLoading = false
+					x.requestId = 0
+				})
 			}
-			if (i == keep + 1) {
-				pauseVideoAt(i)
-				continue
-			}
-			stopVideoAt(i)
 		}
 	}
 
-	/** 预载占位：地址由 prefetchAround→ensurePlay 完成，不再短播第二个解码器 */
-	function warmNextVideo(idx: number) {
-		if (idx < 0) {
-			return
+	async function ensurePlay(idx: number) {
+		if (!pageVisible.value || idx < 0 || idx >= items.value.length) { return }
+		const it = items.value[idx]
+		if (it.playUrl.length > 0 || it.playLoading || it.playError == '本集未解锁') { return }
+		const request = ++requestSerial
+		patchItem(idx, (x) => {
+			x.requestId = request
+			x.playLoading = true
+			x.playError = ''
+		})
+		try {
+			const info = await fetchPlayback(it.id, it.ep > 0 ? it.ep : 1, (): boolean => {
+				return pageVisible.value && pendingIndex(items.value, request) >= 0
+			})
+			const target = pendingIndex(items.value, request)
+			if (target < 0) { return }
+			patchItem(target, (x) => {
+				x.playUrl = info.url
+				x.playLoading = false
+			})
+		} catch (e) {
+			const target = pendingIndex(items.value, request)
+			if (target < 0) { return }
+			const msg = ('' + e).toLowerCase()
+			const locked = msg.indexOf('lock') >= 0 || msg.indexOf('未解锁') >= 0 || msg.indexOf('403') >= 0
+			patchItem(target, (x) => {
+				x.requestId = 0
+				x.playLoading = false
+				x.playError = locked ? '本集未解锁' : '播放失败'
+			})
 		}
 	}
 
 	/** 当前条及后续 1～2 条拉播放地址 */
 	function prefetchAround(center: number) {
 		ensurePlay(center)
-		ensurePlay(center + 1)
-		ensurePlay(center + 2)
+		if (prefetchDepth >= 1) ensurePlay(center + 1)
+		if (prefetchDepth >= 2) ensurePlay(center + 2)
 	}
 
 	/** 切 Tab 时停掉当前已挂载播放器（保留当前进度，不 seek） */
 	function pauseAllMounted() {
 		const c = current.value
-		const n = items.value.length
-		for (let i = 0; i < n; i++) {
-			if (i != c && i != c + 1) {
-				continue
-			}
-			try {
-				const ctx = uni.createVideoContext('swipeVideo' + i)
-				ctx.pause()
-			} catch (_) { }
-		}
-	}
-
-	function onSeriesAction(idx: number) {
-		if (seriesMode.value) {
-			exitSeries()
-			return
-		}
-		enterSeries(idx)
+		if (c < items.value.length) { pauseVideoAt(c) }
+		if (c + 1 < items.value.length) { pauseVideoAt(c + 1) }
 	}
 
 	async function enterSeries(idx: number) {
 		if (idx < 0 || idx >= items.value.length) {
 			return
 		}
+		if (openingSeries || !pageVisible.value) { return }
+		const epoch = listEpoch
 		const seed = items.value[idx]
 		if (seed.id.length == 0) {
 			return
@@ -882,9 +881,11 @@
 		if (commentOpen.value) {
 			closeComments()
 		}
+		openingSeries = true
 		uni.showLoading({ title: '加载全集…', mask: true })
 		try {
 			const detail = await fetchVideoDetail(seed.id)
+			if (epoch != listEpoch || !pageVisible.value || current.value != idx || idx >= items.value.length || items.value[idx].id != seed.id) { return }
 			const eps = detail.episodes
 			const list: SwipeItem[] = [] as SwipeItem[]
 			for (let i = 0; i < eps.length; i++) {
@@ -906,13 +907,14 @@
 				return
 			}
 			// 快照推荐流，返回时可还原
+			resetListTasks()
 			feedSnapshot = items.value.slice(0)
 			feedCurrent = current.value
 			feedPage = page.value
 			feedPages = pages.value
 
 			pauseAllMounted()
-			// 先卸掉推荐流全部 video，再换全集列表，避免旧播放器残留
+			// 切换列表时用不同的节点键，避免复用旧播放器。
 			pageVisible.value = false
 			seriesMode.value = true
 			items.value = list
@@ -925,6 +927,7 @@
 				}
 			}
 			current.value = start
+			centerSeries(start)
 			paused.value = false
 			revealSwipeHint()
 			resetProgress()
@@ -933,10 +936,14 @@
 			haptic('medium')
 			uni.showToast({ title: '上滑切换下一集', icon: 'none' })
 		} catch (e) {
+			if (epoch != listEpoch) { return }
 			console.log('[swipe] series ' + e)
 			uni.showToast({ title: '全集加载失败', icon: 'none' })
 		} finally {
-			uni.hideLoading()
+			if (openingSeries) {
+				openingSeries = false
+				uni.hideLoading()
+			}
 		}
 	}
 
@@ -951,9 +958,11 @@
 		if (commentOpen.value) {
 			closeComments()
 		}
+		resetListTasks()
 		pauseAllMounted()
 		pageVisible.value = false
 		seriesMode.value = false
+		windowStart.value = 0
 		if (feedSnapshot.length > 0) {
 			items.value = feedSnapshot
 			current.value = feedCurrent
@@ -967,22 +976,24 @@
 		pageVisible.value = true
 		const idx = current.value
 		prefetchAround(idx)
-		setTimeout(() => {
-			if (current.value != idx || paused.value) {
-				return
-			}
-			try {
-				const ctx = uni.createVideoContext('swipeVideo' + idx)
-				ctx.play()
-			} catch (_) { }
-			warmNextVideo(idx + 1)
-		}, 80)
+		// 已预载的下一条不会再次触发 loadedmetadata，切换后立即恢复。
+		if (shouldMountVideo(idx) && items.value[idx].playUrl.length > 0) {
+			try { uni.createVideoContext(swipePlayerId(idx)).play() } catch (_) { }
+		}
 		haptic('light')
+	}
+
+	function onSeriesAction(idx: number) {
+		if (seriesMode.value) {
+			exitSeries()
+			return
+		}
+		enterSeries(idx)
 	}
 
 	function setRate(idx: number, rate: number) {
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.playbackRate(rate)
 			console.log('[swipe] playbackRate -> ' + rate + ' @' + idx)
 		} catch (e) {
@@ -993,12 +1004,12 @@
 	/** play() 常把倍率打回 1，需延后补设 */
 	function applyBoostRate(idx: number) {
 		setRate(idx, SPEED_FAST)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			if (speedBoost.value && current.value == idx) {
 				setRate(idx, SPEED_FAST)
 			}
 		}, 50)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			if (speedBoost.value && current.value == idx) {
 				setRate(idx, SPEED_FAST)
 			}
@@ -1055,7 +1066,7 @@
 		dismissSwipeHint()
 		haptic('medium')
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.play()
 		} catch (e) {
 			console.log('[swipe] boost play ' + e)
@@ -1124,7 +1135,7 @@
 		paused.value = next
 		haptic('light')
 		try {
-			const ctx = uni.createVideoContext('swipeVideo' + idx)
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			if (next) {
 				ctx.pause()
 			} else {
@@ -1135,17 +1146,33 @@
 		}
 	}
 
-	function onPlay(idx: number) {
+	function onVideoReady(idx: number, e: UniEvent) {
+		if (idx != current.value || paused.value || seeking.value || !acceptsSwipeEvent(idx, e)) return
+		try {
+			const ctx = uni.createVideoContext(swipePlayerId(idx))
+			ctx.play()
+		} catch (_) { }
+	}
+
+	function onPlay(idx: number, e: UniEvent) {
+		if (!acceptsSwipeEvent(idx, e)) { return }
 		if (idx == current.value) {
 			if (!paused.value) {
-				stopOthers(idx)
+				const item = items.value[idx]
+				const key = item.id + '_' + item.ep.toString()
+				// 预取不算观看，首次真正起播时才同步历史。
+				if (item.playUrl.length > 0 && recorded != key) {
+					recorded = key
+					visitVideo(item.id)
+					if (isLoggedIn()) { syncHistory(item.id, item.ep) }
+				}
 				// 播放器起播可能重置倍率，倍速中再钉一次
 				if (speedBoost.value) {
 					setRate(idx, SPEED_FAST)
 				}
 			} else {
 				try {
-					const ctx = uni.createVideoContext('swipeVideo' + idx)
+					const ctx = uni.createVideoContext(swipePlayerId(idx))
 					ctx.pause()
 				} catch (_) { }
 			}
@@ -1161,68 +1188,9 @@
 		// 当前条以用户 paused 为准，避免播放器回调抖动
 	}
 
-	async function ensurePlay(idx: number) {
-		if (idx < 0 || idx >= items.value.length) {
-			return
-		}
-		const it = items.value[idx]
-		if (it.playUrl.length > 0) {
-			// 地址已有：若是下一条则暖缓冲
-			if (idx == current.value + 1) {
-				warmNextVideo(idx)
-			}
-			return
-		}
-		if (it.playLoading) {
-			return
-		}
-		if (it.playError == '本集未解锁') {
-			return
-		}
-		const vid = it.id
-		const ep = it.ep > 0 ? it.ep : 1
-		const isNext = idx == current.value + 1
-		patchItem(idx, (x) => {
-			x.playLoading = true
-			x.playError = ''
-		})
-		try {
-			const info = await fetchPlayback(vid, ep)
-			if (idx >= items.value.length || items.value[idx].id != vid || items.value[idx].ep != ep) {
-				return
-			}
-			patchItem(idx, (x) => {
-				x.playUrl = info.url
-				x.playLoading = false
-				x.playError = ''
-			})
-			// 预载条不记历史，避免刷一堆未看记录
-			if (idx == current.value) {
-				visitVideo(vid)
-				if (isLoggedIn()) {
-					syncHistory(vid, ep)
-				}
-			}
-			if (isNext || idx == current.value + 1) {
-				warmNextVideo(idx)
-			}
-		} catch (e) {
-			console.log('[swipe] play ' + e)
-			if (idx >= items.value.length || items.value[idx].id != vid) {
-				return
-			}
-			const msg = ('' + e).toLowerCase()
-			const locked = msg.indexOf('lock') >= 0 || msg.indexOf('未解锁') >= 0 || msg.indexOf('403') >= 0
-			patchItem(idx, (x) => {
-				x.playUrl = ''
-				x.playLoading = false
-				x.playError = locked ? '本集未解锁' : '播放失败'
-			})
-		}
-	}
-
 	function retryPlay(idx: number) {
 		patchItem(idx, (x) => {
+			x.requestId = 0
 			x.playUrl = ''
 			x.playLoading = false
 			x.playError = ''
@@ -1237,66 +1205,14 @@
 				continue
 			}
 			const it = items.value[i]
-			if (it.playUrl.length > 0) {
-				stopVideoAt(i)
+			if (it.playUrl.length > 0 || it.playLoading) {
 				patchItem(i, (x) => {
+					x.requestId = 0
 					x.playUrl = ''
 					x.playLoading = false
 					x.playError = ''
 				})
 			}
-		}
-	}
-
-	async function loadMore() {
-		if (seriesMode.value) {
-			return
-		}
-		if (loadingMore.value) {
-			return
-		}
-		const total = pages.value
-		if (total <= 0) {
-			return
-		}
-		loadingMore.value = true
-		try {
-			// 从当前页往后绕圈取，拼随机感并尽量不重复
-			let next = page.value + 1
-			if (next > total) {
-				next = 1
-			}
-			let added = 0
-			let tries = 0
-			const merged = items.value.slice(0)
-			while (added == 0 && tries < total) {
-				tries++
-				const res = await fetchFeedRecommend(next)
-				pages.value = res.pages > 0 ? res.pages : total
-				const chunk: SwipeItem[] = [] as SwipeItem[]
-				for (let i = 0; i < res.items.length; i++) {
-					chunk.push(cardToItem(res.items[i]))
-				}
-				const fresh = shuffleItems(filterUnseen(chunk))
-				for (let i = 0; i < fresh.length; i++) {
-					merged.push(fresh[i])
-					added++
-				}
-				markSeen(fresh)
-				page.value = next
-				next++
-				if (next > pages.value) {
-					next = 1
-				}
-			}
-			if (added > 0) {
-				items.value = merged
-				trimSwipeWindow()
-			}
-		} catch (e) {
-			console.log('[swipe] more ' + e)
-		} finally {
-			loadingMore.value = false
 		}
 	}
 
@@ -1321,28 +1237,80 @@
 		}
 		items.value = items.value.slice(drop)
 		current.value = c - drop
-		if (feedSnapshot.length > 0) {
-			feedCurrent = current.value
+	}
+
+	async function loadMore() {
+		if (seriesMode.value) {
+			return
+		}
+		if (loadingMore.value) {
+			return
+		}
+		const total = pages.value
+		if (total <= 0) {
+			return
+		}
+		loadingMore.value = true
+		const epoch = listEpoch
+		try {
+			// 从当前页往后绕圈取，拼随机感并尽量不重复
+			let next = page.value + 1
+			if (next > total) {
+				next = 1
+			}
+			let added = 0
+			let tries = 0
+			while (added == 0 && tries < total) {
+				tries++
+				const res = await fetchFeedRecommend(next)
+				if (epoch != listEpoch) { return }
+				pages.value = res.pages > 0 ? res.pages : total
+				const chunk: SwipeItem[] = [] as SwipeItem[]
+				for (let i = 0; i < res.items.length; i++) {
+					chunk.push(cardToItem(res.items[i]))
+				}
+				const fresh = shuffleItems(filterUnseen(chunk))
+				added = fresh.length
+				if (added > 0) {
+					// 请求期间可能切换播放状态或裁剪列表，合并时取最新数据。
+					items.value = items.value.concat(fresh)
+				}
+				markSeen(fresh)
+				page.value = next
+				next++
+				if (next > pages.value) {
+					next = 1
+				}
+			}
+			if (added > 0) {
+				trimSwipeWindow()
+				prefetchAround(current.value)
+			}
+		} catch (e) {
+			console.log('[swipe] more ' + e)
+		} finally {
+			if (epoch == listEpoch) { loadingMore.value = false }
 		}
 	}
 
-	function onSwiperChange(e: UniSwiperChangeEvent) {
+	function onSwiperChange(e: UniSwiperChangeEvent, offset: number = 0) {
 		if (commentOpen.value) {
 			closeComments()
 		}
 		let idx = current.value
 		try {
-			idx = e.detail.current
+			idx = e.detail.current + offset
 		} catch (_) { }
 		const prev = current.value
-		if (prev != idx) {
-			if (speedBoost.value) {
-				setRate(prev, SPEED_NORMAL)
-				speedBoost.value = false
-			}
-			// 先停声，再改 current：shouldMount 变为 false，上一条 video 节点销毁
-			stopVideoAt(prev)
-			stopOthers(idx)
+		if (!pageVisible.value || idx < 0 || idx >= items.value.length || idx == prev) { return }
+		playbackTimers.clear()
+		if (speedBoost.value) {
+			setRate(prev, SPEED_NORMAL)
+		}
+		// 当前和下一条之外没有播放器，不必逐条创建原生上下文。
+		stopVideoAt(prev)
+		if (prev + 1 != idx && prev + 1 < items.value.length) {
+			stopVideoAt(prev + 1)
 		}
 		current.value = idx
 		paused.value = false
@@ -1353,17 +1321,10 @@
 		}
 		prefetchAround(idx)
 		releaseFarVideos(idx)
-		// 稍后再播当前，等上一条 v-if 卸掉
-		setTimeout(() => {
-			if (current.value != idx) {
-				return
-			}
-			try {
-				const ctx = uni.createVideoContext('swipeVideo' + idx)
-				ctx.play()
-			} catch (_) { }
-			warmNextVideo(idx + 1)
-		}, 80)
+		// 已预载的下一条不会再次触发 loadedmetadata，切换后立即恢复。
+		if (shouldMountVideo(idx) && items.value[idx].playUrl.length > 0) {
+			try { uni.createVideoContext(swipePlayerId(idx)).play() } catch (_) { }
+		}
 		if (idx >= items.value.length - 3) {
 			loadMore()
 		} else {
@@ -1371,8 +1332,18 @@
 		}
 	}
 
-	function onPlayError(idx: number) {
+	function onWindowChange(e: UniSwiperChangeEvent) {
+		const start = windowStart.value
+		const local = e.detail.current
+		if (local < 0 || local >= visibleSlides.value.length) return
+		onSwiperChange(e, start)
+		if (seriesMode.value && (local < 3 || local >= SERIES_SIZE - 3)) centerSeries(current.value)
+	}
+
+	function onPlayError(idx: number, e: UniEvent) {
+		if (!acceptsSwipeEvent(idx, e)) { return }
 		patchItem(idx, (x) => {
+			x.requestId = 0
 			x.playUrl = ''
 			x.playLoading = false
 			x.playError = '播放出错'
@@ -1383,12 +1354,14 @@
 		if (!requireLogin() || idx < 0 || idx >= items.value.length) {
 			return
 		}
+		const epoch = listEpoch
 		const it = items.value[idx]
 		const next = !it.liked
 		const ep = it.ep > 0 ? it.ep : 1
 		haptic('light')
 		try {
 			const ok = await likeVideo(it.id, ep, next)
+			if (epoch != listEpoch || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
 			patchItem(idx, (x) => { x.liked = ok })
 		} catch (e) {
 			uni.showToast({ title: '' + e, icon: 'none' })
@@ -1399,12 +1372,14 @@
 		if (!requireLogin() || idx < 0 || idx >= items.value.length) {
 			return
 		}
+		const epoch = listEpoch
 		const it = items.value[idx]
 		const next = !it.collected
 		const ep = it.ep > 0 ? it.ep : 1
 		haptic('light')
 		try {
 			const ok = await collectVideo(it.id, ep, next)
+			if (epoch != listEpoch || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
 			patchItem(idx, (x) => { x.collected = ok })
 		} catch (e) {
 			uni.showToast({ title: '' + e, icon: 'none' })
@@ -1437,6 +1412,8 @@
 
 	async function loadComments(videoId: string, reset: boolean) {
 		if (reset) {
+			commentRequest++
+			commentLoadingMore.value = false
 			commentLoading.value = true
 			comments.value = [] as CommentItem[]
 			commentTotal.value = 0
@@ -1448,6 +1425,7 @@
 			}
 			commentLoadingMore.value = true
 		}
+		const request = commentRequest
 		const nextPage = reset ? 1 : (commentPage.value + 1)
 		let ep = 0
 		const cur = items.value[current.value]
@@ -1456,7 +1434,7 @@
 		}
 		try {
 			const res = await fetchComments(videoId, nextPage, COMMENT_PAGE_SIZE, ep)
-			if (commentVideoId != videoId) {
+			if (request != commentRequest || commentVideoId != videoId) {
 				return
 			}
 			if (reset) {
@@ -1472,13 +1450,16 @@
 				commentPages.value = commentPage.value + 1
 			}
 		} catch (e) {
+			if (request != commentRequest) { return }
 			console.log('[swipe] comments ' + e)
 			if (reset) {
 				uni.showToast({ title: '评论加载失败', icon: 'none' })
 			}
 		} finally {
-			commentLoading.value = false
-			commentLoadingMore.value = false
+			if (request == commentRequest) {
+				commentLoading.value = false
+				commentLoadingMore.value = false
+			}
 		}
 	}
 
@@ -1590,7 +1571,8 @@
 		// 未达阈值：先钉在当前位移，下一帧再回弹（否则同 tick 会被合成掉）
 		cmtTransMs = 0
 		refreshCmtStyles()
-		afterFrame(() => {
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = afterFrame(() => {
 			cmtTransMs = DUR_SHEET_SNAP
 			cmtDragMode = 0
 			cmtDragX = 0
@@ -1680,6 +1662,8 @@
 	}
 
 	function finishCloseComments() {
+		commentRequest++
+		commentLoading.value = false
 		clearTimer(commentAnimTimer)
 		commentAnimTimer = 0
 		const wasOpen = commentOpen.value
@@ -1696,7 +1680,7 @@
 		cmtAllowDown = false
 		cmtMaskAlpha = 0
 		refreshCmtStyles()
-		if (wasOpen) {
+		if (wasOpen && pageVisible.value) {
 			try {
 				syncLiquidTabIndex('/pages/swipe/swipe')
 			} catch (_) { }
@@ -1741,7 +1725,9 @@
 			if (cur != null && cur.id == commentVideoId && cur.ep > 0) {
 				ep = cur.ep
 			}
+			const request = commentRequest
 			await postComment(commentVideoId, t, ep)
+			if (request != commentRequest) { return }
 			commentDraft.value = ''
 			haptic('medium')
 			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
@@ -1751,75 +1737,35 @@
 		}
 	}
 
-	function packFeed(resItems: VideoCard[], start: number): { list: SwipeItem[], start: number } {
-		const raw: SwipeItem[] = [] as SwipeItem[]
-		for (let i = 0; i < resItems.length; i++) {
-			raw.push(cardToItem(resItems[i]))
-		}
-		return { list: shuffleItems(raw), start: start }
-	}
-
-	async function fetchRandomFeed(): Promise<{ list: SwipeItem[], start: number }> {
-		// 冷启动不知道总页数：先探第 1 页拿 pages，再随机跳页（与旧逻辑一致）
-		if (cachedFeedPages <= 1) {
-			// 优先吃启动预取，避免再打一枪 /api/feed/recommend?page=1
-			const pref = await takeFeedRecommendPrefetch()
-			const probe = pref != null ? pref! : await fetchFeedRecommend(1)
-			if (probe.pages > 0) {
-				cachedFeedPages = probe.pages
-				pages.value = probe.pages
-			}
-			const start = randomPage(cachedFeedPages)
-			if (start == 1) {
-				return packFeed(probe.items, 1)
-			}
-			const res = await fetchFeedRecommend(start)
-			if (res.pages > 0) {
-				cachedFeedPages = res.pages
-				pages.value = res.pages
-			}
-			if (res.items.length == 0) {
-				return packFeed(probe.items, 1)
-			}
-			return packFeed(res.items, start)
-		}
-		// 已有页数：只打一枪随机页
-		const start = randomPage(cachedFeedPages)
-		let res = await fetchFeedRecommend(start)
-		if (res.pages > 0) {
-			cachedFeedPages = res.pages
-			pages.value = res.pages
-		}
-		if (res.items.length == 0 && start != 1) {
-			res = await fetchFeedRecommend(1)
-			if (res.pages > 0) {
-				cachedFeedPages = res.pages
-				pages.value = res.pages
-			}
-			return packFeed(res.items, 1)
-		}
-		return packFeed(res.items, start)
-	}
-
 	async function reload() {
+		resetListTasks()
+		const epoch = listEpoch
 		const keepUi = items.value.length > 0
 		if (!keepUi) {
 			booting.value = true
 		}
 		bootError.value = ''
 		seriesMode.value = false
+		windowStart.value = 0
 		feedSnapshot = [] as SwipeItem[]
 		if (!keepUi) {
 			items.value = [] as SwipeItem[]
 			current.value = 0
 		}
-		seenIds = [] as string[]
+		seenIds.clear()
+		seenOrder.splice(0, seenOrder.length)
 		paused.value = false
 		revealSwipeHint()
 		resetProgress()
 		try {
 			await ensureEndpointReady()
-			const packed = await fetchRandomFeed()
+			if (epoch != listEpoch) { return }
+			const packed = await fetchRandomFeed(cachedFeedPages)
+			if (epoch != listEpoch) { return }
+			resetListTasks()
+			booting.value = false
+			cachedFeedPages = packed.pages
+			pages.value = packed.pages
 			markSeen(packed.list)
 			items.value = packed.list
 			page.value = packed.start
@@ -1829,16 +1775,25 @@
 				prefetchAround(0)
 			}
 		} catch (e) {
+			if (epoch != listEpoch) { return }
 			if (items.value.length == 0) {
 				bootError.value = '加载失败，点击重试'
+			} else {
+				markSeen(items.value)
+				prefetchAround(current.value)
 			}
 			console.log('[swipe] reload ' + e)
 		} finally {
-			booting.value = false
+			if (epoch == listEpoch) { booting.value = false }
 		}
 	}
 
 	function resumeCurrentIfNeeded() {
+		if (items.value.length > 0) {
+			if (!seriesMode.value && current.value >= items.value.length - 3) { loadMore() }
+			videoInitialTime.value = playCurrent.value
+			prefetchAround(current.value)
+		}
 		if (!resumeOnShow || items.value.length == 0) {
 			resumeOnShow = false
 			return
@@ -1848,12 +1803,12 @@
 		const idx = current.value
 		const seekTo = playCurrent.value
 		videoInitialTime.value = seekTo > 0.5 ? seekTo : 0
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			if (!pageVisible.value || current.value != idx || paused.value) {
 				return
 			}
 			try {
-				const ctx = uni.createVideoContext('swipeVideo' + idx)
+				const ctx = uni.createVideoContext(swipePlayerId(idx))
 				if (seekTo > 0.5) {
 					ctx.seek(seekTo)
 				}
@@ -1872,6 +1827,7 @@
 	})
 
 	onShow(() => {
+		updateNetworkBudget()
 		syncSwipeLayout()
 		pageVisible.value = true
 		// 顶栏叠在视频上：始终浅色状态栏图标，否则浅色主题下看不清
@@ -1897,30 +1853,35 @@
 		reload()
 	})
 
-	onHide(() => {
-		if (commentOpen.value) {
-			closeComments()
+	function suspendSwipe() {
+		if (pageVisible.value) {
+			resumeOnShow = !paused.value
+			endSpeedBoost()
+			pauseAllMounted()
 		}
-		if (speedBoost.value) {
-			setRate(current.value, SPEED_NORMAL)
-			speedBoost.value = false
-		}
-		resumeOnShow = !paused.value
-		paused.value = true
-		pauseAllMounted()
-		// 卸掉 video：Tab 页保活时仅 pause 挡不住原生播放器残留音频
 		pageVisible.value = false
+		paused.value = true
+		gestureActive = false
+		seeking.value = false
+		clearLiveSeekTimer()
+		resetListTasks()
+		clearTimer(hintAnimTimer)
+		hintAnimTimer = 0
+		showSwipeHint.value = false
+		finishCloseComments()
+		if (openingSeries) {
+			openingSeries = false
+			uni.hideLoading()
+		}
+	}
+
+	onHide(() => {
+		suspendSwipe()
 	})
 
 	onUnload(() => {
-		if (speedBoost.value) {
-			setRate(current.value, SPEED_NORMAL)
-			speedBoost.value = false
-		}
+		suspendSwipe()
 		resumeOnShow = false
-		paused.value = true
-		pageVisible.value = false
-		pauseAllMounted()
 	})
 </script>
 
@@ -2101,6 +2062,17 @@
 		border-radius: 16px;
 	}
 
+	.info-shade {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 32%;
+		min-height: 230px;
+		pointer-events: none;
+		background-image: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.88));
+	}
+
 	.hud-info {
 		position: absolute;
 		left: 14px;
@@ -2244,7 +2216,8 @@
 
 	.meta {
 		margin-top: 6px;
-		color: rgba(255, 255, 255, 0.78);
+		color: rgba(255, 255, 255, 0.92);
+		text-overflow: ellipsis;
 		font-size: 12px;
 	}
 
@@ -2278,11 +2251,6 @@
 		margin-bottom: 4px;
 	}
 
-	.act-icon {
-		font-size: 22px;
-		font-weight: normal;
-	}
-
 	.act-mark-like {
 		color: #FF5A6B;
 		background-color: rgba(40, 18, 22, 0.88);
@@ -2313,8 +2281,11 @@
 	}
 
 	.act-label {
-		color: rgba(255, 255, 255, 0.88);
-		font-size: 11px;
+		color: #FFFFFF;
+		font-size: 12px;
+		background-color: rgba(0, 0, 0, 0.58);
+		padding: 2px 6px;
+		border-radius: 8px;
 	}
 
 	.cmt-mask {

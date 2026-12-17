@@ -1,8 +1,6 @@
 <template>
-	<!-- #ifdef APP -->
-	<scroll-view class="page" direction="vertical" lower-threshold="120" @scrolltolower="loadMore">
-	<!-- #endif -->
-		<view class="page-inner">
+	<list-view class="page" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+		<list-item class="list-head">
 			<view v-if="loading && items.length == 0" class="state-box">
 				<text class="state-text">加载中…</text>
 				<hg-skeleton kind="list"></hg-skeleton>
@@ -12,8 +10,10 @@
 				<text class="state-action">点击重试</text>
 			</view>
 			<hg-empty v-else-if="items.length == 0" mark="空" title="暂无内容"></hg-empty>
-			<view v-else class="grid">
-				<view v-for="item in items" :key="'li-' + item.id" class="grid-card" :style="gridCardStyle">
+			</list-item>
+			<list-item v-for="(row, rowIndex) in gridRows" :key="'grid-' + rowIndex" class="list-cell">
+				<view class="grid">
+				<view v-for="(item, col) in row" :key="'li-' + item.id" class="grid-card" :class="col > 0 ? 'grid-gap' : ''" :style="gridCardStyle">
 					<hg-video-card
 						:id="item.id"
 						:title="item.title"
@@ -27,12 +27,12 @@
 					></hg-video-card>
 				</view>
 			</view>
+			</list-item>
+			<list-item class="list-foot">
 			<text v-if="loadingMore" class="footer-tip">加载更多…</text>
 			<text v-else-if="!hasMore && items.length > 0" class="footer-tip">没有更多了</text>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+		</list-item>
+	</list-view>
 </template>
 
 <script setup lang="uts">
@@ -60,6 +60,14 @@
 	const cardH = ref(sized[1])
 	const gridCols = ref(sized[2])
 	const gridCardStyle = ref('width:' + sized[0] + 'px')
+
+	const gridRows = computed((): VideoCard[][] => {
+		const rows: VideoCard[][] = []
+		const cols = gridCols.value
+		const list = items.value
+		for (let i = 0; i < list.length; i += cols) rows.push(list.slice(i, i + cols))
+		return rows
+	})
 
 	function syncListLayout() {
 		refreshLayout()
@@ -194,6 +202,8 @@
 		reload()
 	})
 
+	onResize(() => { syncListLayout() })
+
 	onShow(() => {
 		syncListLayout()
 	})
@@ -201,11 +211,14 @@
 
 <style>
 	.page { flex: 1; background-color: var(--hg-bg-page); }
-	.page-inner { padding: 14px 16px 28px 16px; }
+	.list-head { padding: 14px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 	.state-box { padding-top: 72px; align-items: center; padding-left: 24px; padding-right: 24px; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
 	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
-	.grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+	.grid { flex-direction: row; flex-wrap: nowrap; }
 	.grid-card { margin-bottom: 16px; }
+	.grid-gap { margin-left: 8px; }
 	.footer-tip { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 12px; }
 </style>

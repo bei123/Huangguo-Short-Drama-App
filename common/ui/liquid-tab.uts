@@ -21,7 +21,6 @@ const TAB_URLS = [
 	'/pages/home/home',
 	'/pages/category/category',
 	'/pages/swipe/swipe',
-	'/pages/search/search',
 	'/pages/mine/mine'
 ]
 
@@ -48,6 +47,18 @@ function openTab(url: string): void {
 	})
 }
 
+function bindSelect(): void {
+	// 每次进入 Tab 页都要换一份回调。switchTab 返回后，旧回调不再进 JS，再点底栏就没有反应。
+	showLiquidTabBar((index: number): void => {
+		const i = Math.floor(index)
+		console.log('[liquid-tab] select ' + i)
+		if (i < 0 || i >= TAB_URLS.length) {
+			return
+		}
+		openTab(TAB_URLS[i])
+	})
+}
+
 export function installLiquidTabBar(): void {
 	// #ifdef APP-ANDROID || APP-IOS
 	if (!USE_NATIVE_GLASS) {
@@ -63,15 +74,7 @@ export function installLiquidTabBar(): void {
 
 	hideSystemTabBar()
 	enableAppImmersiveEdge(false)
-
-	showLiquidTabBar((index: number): void => {
-		const i = Math.floor(index)
-		console.log('[liquid-tab] select ' + i)
-		if (i < 0 || i >= TAB_URLS.length) {
-			return
-		}
-		openTab(TAB_URLS[i])
-	})
+	bindSelect()
 	const firstAttach = !attached
 	attached = true
 	// 仅首次挂载补两次 hide；onShow 重入不再叠定时器
@@ -87,9 +90,16 @@ export function syncLiquidTabIndex(path: string): void {
 	if (!USE_NATIVE_GLASS) {
 		return
 	}
-	// 每次 onShow 都重新 show：二级页 hide 与 Tab show 竞态后，
-	// attached 仍可能为 true 但原生栏已被卸掉，只 hideSystem 会「导航条消失」。
-	installLiquidTabBar()
+	// 推荐页是深色影院底栏；离开后要按当前主题把底栏颜色设回去。
+	const cinema = path.indexOf('/pages/swipe/swipe') >= 0
+	// 从二级页返回时恢复原生栏。普通切换也要重新绑定点击，否则只有第一次 switchTab 有效。
+	if (!attached) {
+		installLiquidTabBar()
+	}
+	enableAppImmersiveEdge(cinema)
+	if (attached) {
+		bindSelect()
+	}
 	let idx = 0
 	for (let i = 0; i < TAB_URLS.length; i++) {
 		if (path.indexOf(TAB_URLS[i]) >= 0) {

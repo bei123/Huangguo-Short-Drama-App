@@ -1,12 +1,12 @@
 <template>
 	<view class="sk" :class="'sk-' + kind">
 		<template v-if="kind == 'home'">
+			<view class="sk-block sk-banner" :style="{height: bannerHeight + 'px'}"></view>
 			<view class="sk-quick">
 				<view class="sk-block sk-quick-item"></view>
 				<view class="sk-block sk-quick-item"></view>
 				<view class="sk-block sk-quick-item sk-quick-last"></view>
 			</view>
-			<view class="sk-block sk-banner"></view>
 			<view class="sk-line sk-title"></view>
 			<view class="sk-row">
 				<view v-for="i in cardCount" :key="i" class="sk-card">
@@ -70,6 +70,7 @@
 
 <script setup lang="uts">
 	defineProps({
+		bannerHeight: { type: Number, default: 120 },
 		kind: { type: String, default: 'list' }
 	})
 	const cardCount = [1, 2, 3, 4]
@@ -147,6 +148,8 @@
 		height: 14px;
 	}
 
+	.sk-home { padding-top: 0; overflow: hidden; }
+
 	.sk-quick {
 		flex-direction: row;
 		margin-bottom: 16px;
@@ -154,8 +157,8 @@
 
 	.sk-quick-item {
 		flex: 1;
-		height: 64px;
-		margin-right: 10px;
+		height: 54px;
+		margin-right: 8px;
 		border-radius: 12px;
 	}
 
@@ -164,9 +167,8 @@
 	}
 
 	.sk-banner {
-		height: 160px;
 		border-radius: 14px;
-		margin-bottom: 20px;
+		margin-bottom: 16px;
 	}
 
 	.sk-title {

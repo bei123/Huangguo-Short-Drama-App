@@ -1,5 +1,5 @@
 /**
- * Tab 选中回调：0 首页 / 1 发现 / 2 搜索 / 3 我的
+ * Tab 选中回调：0 首页 / 1 发现 / 2 推荐 / 3 我的
  */
 export type LiquidTabSelect = (index: number) => void
 

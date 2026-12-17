@@ -130,39 +130,54 @@ object DxCrypto {
         return Base64.encodeToString(plain, B64_STD)
     }
 
-    /** 统一解析可读本地文件；覆盖 file://、相对路径等 uni 路径形态 */
+    /** 统一解析可读本地文件；覆盖 file://、缺前导斜杠、百分号编码 */
     private fun resolveReadableFile(path: String): java.io.File? {
-        val direct = java.io.File(path)
-        if (direct.exists() && direct.isFile) {
-            return direct
-        }
-        val abs = direct.absoluteFile
-        if (abs.exists() && abs.isFile) {
-            return abs
+        val normalized = normalizeFsPath(path)
+        val candidates = arrayOf(path, normalized)
+        for (candidate in candidates) {
+            if (candidate.isEmpty()) {
+                continue
+            }
+            val direct = java.io.File(candidate)
+            if (direct.exists() && direct.isFile) {
+                return direct
+            }
+            val abs = direct.absoluteFile
+            if (abs.exists() && abs.isFile) {
+                return abs
+            }
         }
         return null
     }
 
+    private fun normalizeFsPath(path: String): String {
+        var p = path.trim()
+        if (p.startsWith("file://")) {
+            p = p.substring(7)
+        } else if (p.startsWith("file:")) {
+            p = p.substring(5)
+        }
+        if (p.contains("%")) {
+            try {
+                p = java.net.URLDecoder.decode(p, "UTF-8")
+            } catch (_: Exception) {
+            }
+        }
+        if (!p.startsWith("/") && (p.startsWith("data/") || p.startsWith("storage/"))) {
+            p = "/$p"
+        }
+        return p
+    }
+
     /**
      * 读本地密文文件 → 解密 → 必要时缩小成 JPEG → 写入封面缓存。
-     * 由 UTS 在 IO 线程调用。失败抛 IllegalStateException，消息含 "temp missing" 时上层改走内存下载。
+     * 由 UTS 在 IO 线程调用。源文件读不到时抛 IllegalStateException，消息含 temp missing。
      */
     fun decryptCoverFile(srcPath: String, destDir: String, fileKey: String): String {
         if (fileKey.isEmpty()) {
             throw IllegalStateException("cover key empty")
         }
-        var path = srcPath.trim()
-        if (path.startsWith("file://")) {
-            path = path.substring(7)
-        }
-        // 个别机型/模拟器会带一层编码空格
-        if (path.indexOf('%') >= 0) {
-            try {
-                path = java.net.URLDecoder.decode(path, "UTF-8")
-            } catch (_: Exception) {
-            }
-        }
-        val src = resolveReadableFile(path)
+        val src = resolveReadableFile(srcPath.trim())
             ?: throw IllegalStateException("cover temp missing")
         val raw = src.readBytes()
         if (raw.size < 16) {

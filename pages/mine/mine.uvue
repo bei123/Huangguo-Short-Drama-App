@@ -155,7 +155,7 @@
 </template>
 
 <script setup lang="uts">
-	import { isLoggedIn, getUser, HgUser } from '../../common/auth/session.uts'
+	import { isLoggedIn, getUser, HgUser, getSessionRevision } from '../../common/auth/session.uts'
 	import { fetchMe, logout } from '../../common/api/account.uts'
 	import { fetchUnreadCount, prefetchMyHistory } from '../../common/api/interact.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
@@ -237,7 +237,7 @@
 
 	refreshAppVersion()
 	syncUpdateFlag()
-	onAppUpdateFlagChange(() => {
+	const unsubscribeUpdate = onAppUpdateFlagChange(() => {
 		syncUpdateFlag()
 	})
 
@@ -480,6 +480,8 @@
 		userHistory.value = u.historyCount
 	}
 
+	let profileOwner = -1
+	let profileAt = 0
 	async function refresh() {
 		applyUser(getUser())
 		if (!isLoggedIn()) {
@@ -488,14 +490,20 @@
 		try {
 			await ensureEndpointReady()
 		} catch (_) { }
+		const owner = getSessionRevision()
+		if (!isLoggedIn() || (profileOwner == owner && Date.now() - profileAt < 15000)) return
+		profileOwner = owner
+		profileAt = Date.now()
 		try {
 			const me = await fetchMe()
+			if (owner != getSessionRevision()) return
 			applyUser(me)
 		} catch (_) {
 			applyUser(getUser())
 		}
 		try {
-			unread.value = await fetchUnreadCount()
+			const count = await fetchUnreadCount()
+			if (owner == getSessionRevision()) unread.value = count
 		} catch (_) {
 			unread.value = 0
 		}
@@ -573,6 +581,11 @@
 		uni.showToast({ title: '已退出', icon: 'none' })
 		// #endif
 	}
+
+	onUnload(() => {
+		unsubscribeUpdate()
+		clearTimer(lineSheetTimer)
+	})
 
 	onShow(() => {
 		syncLayoutStyles()

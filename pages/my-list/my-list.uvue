@@ -6,10 +6,8 @@
 			<text class="tab" :class="histTab == 'manju' ? 'tab-on' : ''" @click="switchHist('manju')">漫剧</text>
 		</view>
 		<view v-if="type == 'history'" class="tab-line"></view>
-		<!-- #ifdef APP -->
-		<scroll-view class="body" direction="vertical" @scrolltolower="loadMore">
-		<!-- #endif -->
-			<view class="page-inner">
+		<list-view class="body" direction="vertical" @scrolltolower="loadMore">
+			<list-item class="list-head">
 				<view v-if="loading && rows.length == 0" class="state-box">
 					<text class="state-text">加载中…</text>
 				</view>
@@ -17,8 +15,9 @@
 					<text class="state-text">{{errorText}}</text>
 				</view>
 				<hg-empty v-else-if="rows.length == 0" mark="空" :title="emptyHint"></hg-empty>
-				<template v-else>
-					<view v-for="row in rows" :key="row.key" class="row" @click="openRow(row)">
+				</list-item>
+				<list-item v-for="row in rows" :key="row.key" class="list-cell">
+					<view class="row" @click="openRow(row)">
 						<hg-cover v-if="row.cover.length > 0" :src="row.cover" :width="72" :height="96" :radius="8"></hg-cover>
 						<view v-else class="avatar" :style="{ backgroundColor: row.color }">
 							<text class="avatar-text">{{row.title.substring(0, 1)}}</text>
@@ -29,13 +28,12 @@
 						</view>
 						<text class="row-arrow">›</text>
 					</view>
+					</list-item>
+				<list-item class="list-foot">
 					<text v-if="loadingMore" class="footer">加载更多…</text>
 					<text v-else-if="!hasMore && rows.length > 0" class="footer">没有更多了</text>
-				</template>
-			</view>
-		<!-- #ifdef APP -->
-		</scroll-view>
-		<!-- #endif -->
+			</list-item>
+		</list-view>
 	</view>
 </template>
 
@@ -378,7 +376,9 @@
 	}
 	.tab-line { height: 1px; background-color: var(--hg-border); }
 	.body { flex: 1; }
-	.page-inner { padding: 14px 16px 28px 16px; }
+	.list-head { padding: 14px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 	.state-box { padding-top: 88px; align-items: center; }
 	.state-text {
 		color: var(--hg-text-3); font-size: 14px; text-align: center;

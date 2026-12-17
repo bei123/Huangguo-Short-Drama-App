@@ -19,17 +19,15 @@
 		})
 		// 尽早 edge-to-edge，透明导航栏露出手势小白条
 		enableAppImmersiveEdge(false)
-		refreshLayout()
 		refreshTypeScale()
 		// 启动即探测线路，首页/刷短剧可更早放行
 		selectFastestEndpoint()
-		// 线路就绪后预取刷剧首屏，进 Tab 少等一轮
-		warmFeedRecommend()
-		// 模块加载已按 TTL 拉过图床；此处不强制，避免冷启动打两次站点
-		refreshCoverHosts(false)
+		// 优先留出首页请求和首帧渲染时间，封面首次使用时也会按需检查配置。
+		setTimeout(() => { refreshCoverHosts(false) }, 450)
+		setTimeout(() => { warmFeedRecommend() }, 1200)
 		setTimeout(() => {
 			checkAppUpdate(false)
-		}, 1600)
+		}, 10000)
 		// 冷启动 WindowInsets 较晚：装一次底栏，再延迟校正一次即可
 		// #ifdef APP-IOS
 		const delay = 600
@@ -38,6 +36,8 @@
 		const delay = 400
 		// #endif
 		const mountTab = () => {
+			// 冷启动后已进入搜索等二级页时，不再补挂底栏。
+			if (getCurrentPages().length > 1) return
 			try {
 				enableAppImmersiveEdge(false)
 				refreshLayout()
@@ -47,14 +47,13 @@
 			}
 		}
 		setTimeout(mountTab, delay)
-		setTimeout(mountTab, delay + 800)
+
 	})
 
 	onAppShow(() => {
 		console.log('[app] show')
 		enableAppImmersiveEdge(false)
 		// 分屏/旋转/改字号后回到前台：重算安全区与字号
-		refreshLayout()
 		refreshTypeScale()
 		// 底栏由各 Tab onShow → syncLiquidTabIndex 校正，避免再叠一次 install
 	})

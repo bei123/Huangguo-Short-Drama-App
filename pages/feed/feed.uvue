@@ -11,21 +11,25 @@
 				<text class="tab" :class="mode == 'following' ? 'tab-on' : ''">关注</text>
 			</view>
 		</view>
-		<!-- #ifdef APP -->
-		<scroll-view class="body" direction="vertical" @scrolltolower="loadMore">
-		<!-- #endif -->
-			<view class="body-inner">
-				<view v-if="loading && items.length == 0" class="state-box">
+		<list-view class="body" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+			<list-item v-if="loading && items.length == 0" class="list-head">
+				<view class="state-box">
 					<text class="state-text">加载中…</text>
 					<hg-skeleton kind="home"></hg-skeleton>
 				</view>
-				<view v-else-if="loadError.length > 0 && items.length == 0" class="state-box" @click="reload">
+			</list-item>
+			<list-item v-else-if="loadError.length > 0 && items.length == 0" class="list-head">
+				<view class="state-box" @click="reload">
 					<text class="state-text">{{loadError}}</text>
 					<text class="state-action">点击重试</text>
 				</view>
-				<hg-empty v-else-if="items.length == 0" mark="流" title="暂无内容" desc="换个 Tab 试试，或稍后再来"></hg-empty>
-				<view v-else class="grid">
-					<view v-for="item in items" :key="item.id" class="grid-card" :style="cardStyle">
+			</list-item>
+			<list-item v-else-if="items.length == 0" class="list-head">
+				<hg-empty mark="流" title="暂无内容" desc="换个 Tab 试试，或稍后再来"></hg-empty>
+			</list-item>
+			<list-item v-for="(row, rowIndex) in gridRows" :key="'feed-' + rowIndex" class="list-cell">
+				<view class="grid">
+					<view v-for="(item, col) in row" :key="item.id" class="grid-card" :class="col > 0 ? 'grid-gap' : ''" :style="cardStyle">
 						<hg-video-card
 							:id="item.id"
 							:title="item.title"
@@ -39,11 +43,11 @@
 						></hg-video-card>
 					</view>
 				</view>
+			</list-item>
+			<list-item class="list-foot">
 				<text v-if="loadingMore" class="footer">加载更多…</text>
-			</view>
-		<!-- #ifdef APP -->
-		</scroll-view>
-		<!-- #endif -->
+			</list-item>
+		</list-view>
 	</view>
 </template>
 
@@ -65,13 +69,24 @@
 	const size0 = gridCardSize(16, 8, 4.0 / 3.0)
 	const cardW = ref(size0[0])
 	const cardH = ref(size0[1])
+	const gridCols = ref(size0[2])
 	const cardStyle = ref('width:' + size0[0] + 'px')
+	const gridRows = computed((): VideoCard[][] => {
+		const rows: VideoCard[][] = []
+		const cols = gridCols.value > 0 ? gridCols.value : 1
+		const list = items.value
+		for (let i = 0; i < list.length; i += cols) {
+			rows.push(list.slice(i, i + cols))
+		}
+		return rows
+	})
 
 	function syncGrid() {
 		refreshLayout()
 		const size = gridCardSize(16, 8, 4.0 / 3.0)
 		cardW.value = size[0]
 		cardH.value = size[1]
+		gridCols.value = size[2]
 		cardStyle.value = 'width:' + size[0] + 'px'
 	}
 
@@ -167,11 +182,14 @@
 	.tab { color: var(--hg-text-3); font-size: 15px; }
 	.tab-on { color: var(--hg-gold); font-weight: bold; }
 	.body { flex: 1; }
-	.body-inner { padding: 0 16px 24px 16px; }
+	.list-head { padding: 0 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 24px; }
 	.state-box { padding-top: 40px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
 	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
-	.grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+	.grid { flex-direction: row; flex-wrap: nowrap; }
 	.grid-card { margin-bottom: 16px; }
+	.grid-gap { margin-left: 8px; }
 	.footer { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 10px; }
 </style>

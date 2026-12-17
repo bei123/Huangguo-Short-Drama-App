@@ -10,7 +10,9 @@ import { HG_REFERER, resolveCoverUrl, setCoverCdnBase, getCoverCdnBase } from '.
 const memCache = new Map<string, string>()
 /** 本地路径 → 缓存键，解码失败时能删掉对应条目 */
 const pathToId = new Map<string, string>()
-const inflight = new Map<string, Promise<string> | null>()
+type CoverClient = { active: () => boolean, priority: number }
+type CoverJob = { clients: CoverClient[], result: Promise<string> }
+const inflight = new Map<string, CoverJob>()
 /** 内存封面路径上限，超出按插入顺序淘汰 */
 const MEM_CACHE_MAX = 96
 const memOrder: string[] = [] as string[]
@@ -34,32 +36,110 @@ let coverHostForceTask: Promise<void> | null = null
 /** 限制同时「下载+解密」张数；磁盘命中不占此槽 */
 const COVER_MAX_PARALLEL = 3
 let coverActive = 0
-const coverWaiters: Array<() => void> = [] as Array<() => void>
+type CoverWaiter = { clients: CoverClient[], start: (ok: boolean) => void }
+const coverWaiters: CoverWaiter[] = []
 
-function acquireCoverSlot(): Promise<void> {
+function priorityOf(clients: CoverClient[]): number {
+	let best = -1
+	for (let i = 0; i < clients.length; i++) {
+		const client = clients[i]
+		if (client.active()) best = Math.max(best, client.priority)
+	}
+	return best
+}
+
+function acquireCoverSlot(clients: CoverClient[]): Promise<boolean> {
 	if (coverActive < COVER_MAX_PARALLEL) {
 		coverActive++
-		return Promise.resolve()
+		return Promise.resolve(true)
 	}
-	return new Promise<void>((resolve) => {
-		coverWaiters.push(() => {
-			coverActive++
-			resolve()
-		})
+	return new Promise<boolean>((resolve) => {
+		coverWaiters.push({ clients: clients, start: (ok: boolean) => { resolve(ok) } } as CoverWaiter)
 	})
 }
 
 function releaseCoverSlot() {
 	coverActive--
-	if (coverActive < 0) {
-		coverActive = 0
-	}
-	if (coverWaiters.length > 0) {
-		const next = coverWaiters.shift()
-		if (next != null) {
-			next!()
+	// 已离屏的请求不占下载槽。同一封面仍有其他订阅者时继续加载。
+	let best = -1
+	let index = -1
+	for (let i = coverWaiters.length - 1; i >= 0; i--) {
+		const item = coverWaiters[i]
+		const priority = priorityOf(item.clients)
+		if (priority < 0) {
+			coverWaiters.splice(i, 1)
+			if (index > i) index--
+			item.start(false)
+		} else if (priority >= best) {
+			best = priority
+			index = i
 		}
 	}
+	if (index >= 0) {
+		coverActive++
+		coverWaiters.splice(index, 1)[0].start(true)
+	}
+}
+
+// 异步扫描专用目录，建立文件名索引。只清理由本模块创建的封面。
+type DiskEntry = { path: string, time: number, bytes: number }
+const diskIndex = new Map<string, string>()
+let diskReady: Promise<void> | null = null
+let diskWrites = 0
+let scanning = false
+const DISK_BUDGET = 160 * 1024 * 1024
+const DISK_TTL = 14 * 86400000
+
+function pruneCovers(entries: DiskEntry[]) {
+	entries.sort((a: DiskEntry, b: DiskEntry): number => b.time - a.time)
+	let bytes = 0
+	const cutoff = Date.now() - DISK_TTL
+	const fs = uni.getFileSystemManager()
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]
+		const path = entry.path
+		const key = path.substring(path.lastIndexOf('/') + 4, path.lastIndexOf('.'))
+		bytes += entry.bytes
+		if (!pathToId.has(path) && (bytes > DISK_BUDGET || entry.time < cutoff)) {
+			if (diskIndex.get(key) == path) diskIndex.delete(key)
+			fs.unlink({ filePath: path, fail: (_) => { } })
+		} else if (!diskIndex.has(key)) {
+			diskIndex.set(key, path)
+		}
+	}
+}
+
+function scanCovers(): Promise<void> {
+	if (scanning) return Promise.resolve()
+	scanning = true
+	return new Promise<void>((resolve) => {
+		const finish = () => {
+			scanning = false
+			resolve()
+		}
+		try {
+			const dir = coverDir()
+			uni.getFileSystemManager().stat({
+				path: dir, recursive: true,
+				success: (res) => {
+					try {
+						const entries: DiskEntry[] = []
+						for (let i = 0; i < res.stats.length; i++) {
+							const entry = res.stats[i]
+							const name = entry.path.substring(entry.path.lastIndexOf('/') + 1)
+							if (!/^hg_[0-9a-f]+\.(jpg|png|webp|gif)$/.test(name)) continue
+							const time = entry.stats.lastModifiedTime
+							entries.push({ path: dir + '/' + name, bytes: entry.stats.size,
+								time: time < 100000000000 ? time * 1000 : time } as DiskEntry)
+						}
+						pruneCovers(entries)
+					} catch (_) { }
+					finish()
+				},
+				fail: (_) => { finish() }
+			})
+		} catch (_) { finish() }
+	})
 }
 
 /**
@@ -92,7 +172,7 @@ export function peekCachedCover(rawUrl: string): string {
  * 下载 CDN 加密封面 → AES-CBC 智能解密 → 本地路径
  * 必须走 uni.request 异步下载：原生同步 HttpURLConnection 会触发 NetworkOnMainThreadException
  */
-export function loadDecryptedCover(rawUrl: string): Promise<string> {
+export function loadDecryptedCover(rawUrl: string, active: () => boolean = (): boolean => true, priority: number = 1): Promise<string> {
 	const url = resolveCoverUrl(rawUrl)
 	if (url.length == 0) {
 		return Promise.reject(new Error('empty cover url'))
@@ -102,37 +182,41 @@ export function loadDecryptedCover(rawUrl: string): Promise<string> {
 	if (cached != null && cached!.length > 0) {
 		return Promise.resolve(cached!)
 	}
-	// 磁盘命中：不占解密并发槽
-	const disk = tryDiskCache(id)
-	if (disk.length > 0) {
-		rememberCover(id, disk)
-		return Promise.resolve(disk)
-	}
+	const client: CoverClient = { active: active, priority: priority }
 	const pending = inflight.get(id)
 	if (pending != null) {
-		return pending!
+		pending.clients.push(client)
+		return pending.result
 	}
-	const job = acquireCoverSlot().then((): Promise<string> => {
-		// 排队期间可能已被别的请求写入磁盘
-		const again = tryDiskCache(id)
-		if (again.length > 0) {
-			releaseCoverSlot()
-			rememberCover(id, again)
-			inflight.set(id, null)
-			return Promise.resolve(again)
-		}
-		return downloadThenDecrypt(url, id).then((path: string): string => {
-			releaseCoverSlot()
+	const clients: CoverClient[] = [client]
+	if (diskReady == null) diskReady = scanCovers()
+	const job = diskReady!.then(async (): Promise<string> => {
+		let acquired = false
+		try {
+			if (priorityOf(clients) < 0) return ''
+			const key = urlKey(id)
+			const cachedPath = diskIndex.get(key)
+			if (cachedPath != null) {
+				rememberCover(id, cachedPath)
+				return cachedPath
+			}
+			acquired = await acquireCoverSlot(clients)
+			if (!acquired || priorityOf(clients) < 0) return ''
+			const path = await downloadThenDecrypt(url, id)
 			rememberCover(id, path)
-			inflight.set(id, null)
+			diskIndex.set(key, path)
+			diskWrites++
+			if (diskWrites >= 32 && !scanning) {
+				diskWrites = 0
+				scanCovers()
+			}
 			return path
-		}).catch((e: any): string => {
-			releaseCoverSlot()
-			inflight.set(id, null)
-			throw e
-		})
+		} finally {
+			inflight.delete(id)
+			if (acquired) releaseCoverSlot()
+		}
 	})
-	inflight.set(id, job)
+	inflight.set(id, { clients: clients, result: job } as CoverJob)
 	return job
 }
 
@@ -167,6 +251,7 @@ export function invalidateCoverFile(path: string): void {
 	if (path.length == 0) {
 		return
 	}
+	diskIndex.delete(path.substring(path.lastIndexOf('/') + 4, path.lastIndexOf('.')))
 	const id = pathToId.get(path)
 	if (id != null) {
 		memCache.delete(id!)
@@ -295,19 +380,34 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 					return
 				}
 				decryptCoverFileAsync(stage, coverDir(), urlKey(cacheId)).then((path: string) => {
-					unlinkAny(stage)
-					unlinkQuiet(temp)
-					resolve(path)
-				}).catch((e: any) => {
-					unlinkAny(stage)
-					unlinkQuiet(temp)
-					// 统一成可识别文案，便于 downloadOne 走内存下载
-					const msg = errorMessage(e)
-					if (isTempPathError(msg)) {
-						reject(new Error('cover temp missing'))
-					} else {
-						reject(new Error(msg.length > 0 ? msg : 'cover decrypt fail'))
+					let saved = path
+					if (saved.length == 0) {
+						// 原生读不到临时文件时，用文件系统里已经拷好的副本解密
+						try {
+							saved = decryptStagedCover(stage, cacheId)
+						} catch (readErr) {
+							unlinkAny(stage)
+							unlinkQuiet(temp)
+							reject(readErr as Error)
+							return
+						}
 					}
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					resolve(saved)
+				}).catch((e: any) => {
+					let saved = ''
+					try {
+						saved = decryptStagedCover(stage, cacheId)
+					} catch (_) { }
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					if (saved.length > 0) {
+						resolve(saved)
+						return
+					}
+					const msg = errorMessage(e)
+					reject(new Error(msg.length > 0 ? msg : 'cover decrypt fail'))
 				})
 			},
 			fail: (err) => {
@@ -671,8 +771,7 @@ function applyStoredCoverHosts() {
 }
 
 applyStoredCoverHosts()
-// 启动拉最新；过期或从未拉过都会走网络
-refreshCoverHosts(isCoverConfigStale())
+
 
 function listHas(list: string[], url: string): boolean {
 	for (let i = 0; i < list.length; i++) {
@@ -699,21 +798,6 @@ function urlKey(identity: string): string {
 
 function buildCoverPath(identity: string, ext: string): string {
 	return coverDir() + '/hg_' + urlKey(identity) + ext
-}
-
-function tryDiskCache(identity: string): string {
-	const key = urlKey(identity)
-	// jpg 占绝大多数，先探再探其余，减少 sync IO
-	const exts = ['.jpg', '.webp', '.png', '.gif'] as string[]
-	const fs = uni.getFileSystemManager()
-	for (let i = 0; i < exts.length; i++) {
-		const p = coverDir() + '/hg_' + key + exts[i]
-		try {
-			fs.accessSync(p)
-			return p
-		} catch (_) { }
-	}
-	return ''
 }
 
 function toPlainImageB64(rawB64: string): string {
@@ -757,4 +841,31 @@ function guessExtFromB64(b64: string): string {
 		return '.gif'
 	}
 	return '.jpg'
+}
+
+/** 原生解密读不到沙盒临时文件时，直接读 uni 已拷好的副本 */
+function decryptStagedCover(stage: string, cacheId: string): string {
+	if (stage.length == 0) {
+		throw new Error('cover stage fail')
+	}
+	const fs = uni.getFileSystemManager()
+	const data = fs.readFileSync(stage, 'base64')
+	const rawB64 = data as string
+	if (rawB64.length < 16) {
+		throw new Error('cover empty body')
+	}
+	if (isLikelyTextBodyB64(rawB64)) {
+		throw new Error('cover not binary')
+	}
+	const plainB64 = toPlainImageB64(rawB64)
+	const ext = guessExtFromB64(plainB64)
+	const outPath = buildCoverPath(cacheId, ext)
+	const dir = coverDir()
+	try {
+		fs.accessSync(dir)
+	} catch (_) {
+		fs.mkdirSync(dir, true)
+	}
+	fs.writeFileSync(outPath, plainB64, 'base64')
+	return outPath
 }

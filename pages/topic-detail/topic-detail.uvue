@@ -1,20 +1,26 @@
 <template>
-	<!-- #ifdef APP -->
-	<scroll-view class="page" direction="vertical" @scrolltolower="loadMore">
-	<!-- #endif -->
-		<view class="page-inner">
-			<view v-if="loading && videos.length == 0" class="state-box">
+	<list-view class="page" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+		<list-item v-if="loading && videos.length == 0" class="list-head">
+			<view class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
-			<view v-else-if="loadError.length > 0 && videos.length == 0" class="state-box" @click="reload">
+		</list-item>
+		<list-item v-else-if="loadError.length > 0 && videos.length == 0" class="list-head">
+			<view class="state-box" @click="reload">
 				<text class="state-text">{{loadError}}</text>
 				<text class="state-action">点击重试</text>
 			</view>
-			<hg-empty v-else-if="videos.length == 0" mark="题" title="暂无作品" desc="这个专题还没有内容"></hg-empty>
-			<template v-else>
+		</list-item>
+		<list-item v-else-if="videos.length == 0" class="list-head">
+			<hg-empty mark="题" title="暂无作品" desc="这个专题还没有内容"></hg-empty>
+		</list-item>
+		<template v-if="videos.length > 0">
+			<list-item class="list-head">
 				<text class="intro">{{intro}}</text>
+			</list-item>
+			<list-item v-for="(row, rowIndex) in videoRows" :key="'tv-' + rowIndex" class="list-cell">
 				<view class="grid">
-					<view v-for="item in videos" :key="item.id" class="grid-card" :style="cardStyle">
+					<view v-for="(item, col) in row" :key="item.id" class="grid-card" :class="col > 0 ? 'grid-gap' : ''" :style="cardStyle">
 						<hg-video-card
 							:id="item.id"
 							:title="item.title"
@@ -28,18 +34,19 @@
 						></hg-video-card>
 					</view>
 				</view>
-				<text v-if="related.length > 0" class="section-title">相关专题</text>
-				<scroll-view v-if="related.length > 0" class="rel-row" direction="horizontal" :show-scrollbar="false">
+			</list-item>
+			<list-item v-if="related.length > 0" class="list-cell">
+				<text class="section-title">相关专题</text>
+				<scroll-view class="rel-row" direction="horizontal" :show-scrollbar="false">
 					<view v-for="r in related" :key="r.id" class="rel-item" @click="openRelated(r.slug, r.title)">
 						<hg-cover :src="r.cover" :width="relCoverW" :height="relCoverH" :radius="8"></hg-cover>
 						<text class="rel-title" max-lines="1">{{r.title}}</text>
 					</view>
 				</scroll-view>
-			</template>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+			</list-item>
+		</template>
+		<list-item class="list-foot"></list-item>
+	</list-view>
 </template>
 
 <script setup lang="uts">
@@ -61,7 +68,17 @@
 	const size0 = gridCardSize(16, 8, 4.0 / 3.0)
 	const cardW = ref(size0[0])
 	const cardH = ref(size0[1])
+	const gridCols = ref(size0[2])
 	const cardStyle = ref('width:' + size0[0] + 'px')
+	const videoRows = computed((): VideoCard[][] => {
+		const rows: VideoCard[][] = []
+		const cols = gridCols.value > 0 ? gridCols.value : 1
+		const list = videos.value
+		for (let i = 0; i < list.length; i += cols) {
+			rows.push(list.slice(i, i + cols))
+		}
+		return rows
+	})
 	const relCoverW = 140
 	const relCoverH = 80
 
@@ -70,6 +87,7 @@
 		const size = gridCardSize(16, 8, 4.0 / 3.0)
 		cardW.value = size[0]
 		cardH.value = size[1]
+		gridCols.value = size[2]
 		cardStyle.value = 'width:' + size[0] + 'px'
 	}
 
@@ -129,13 +147,16 @@
 
 <style>
 	.page { flex: 1; background-color: var(--hg-bg-page); }
-	.page-inner { padding: 14px 16px 28px 16px; }
+	.list-head { padding: 14px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 	.state-box { padding-top: 80px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; text-align: center; }
 	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.intro { color: var(--hg-text-2); font-size: 13px; margin-bottom: 14px; }
-	.grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+	.grid { flex-direction: row; flex-wrap: nowrap; }
 	.grid-card { margin-bottom: 16px; }
+	.grid-gap { margin-left: 8px; }
 	.section-title { color: var(--hg-text); font-size: 16px; font-weight: bold; margin-top: 10px; margin-bottom: 10px; }
 	.rel-row { height: 120px; flex-direction: row; }
 	.rel-item { width: 140px; margin-right: 10px; align-items: center; }

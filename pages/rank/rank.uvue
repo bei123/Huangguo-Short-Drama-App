@@ -1,8 +1,6 @@
 <template>
-	<!-- #ifdef APP -->
-	<scroll-view class="page" direction="vertical">
-	<!-- #endif -->
-		<view class="page-inner">
+	<list-view class="page" direction="vertical">
+		<list-item class="list-head">
 			<view v-if="loading" class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
@@ -18,8 +16,9 @@
 				action="重新加载"
 				@action="reload"
 			></hg-empty>
-			<view v-else>
-				<view v-for="item in items" :key="item.videoId" class="rank-item" @click="openVideo(item.videoId)">
+			</list-item>
+			<list-item v-for="item in items" :key="item.videoId" class="list-cell">
+				<view class="rank-item" @click="openVideo(item.videoId)">
 					<text class="rank-no" :class="item.rank <= 3 ? 'rank-top' : ''">{{item.rank}}</text>
 					<hg-cover :src="item.cover" :width="72" :height="96" :radius="6"></hg-cover>
 					<view class="rank-meta">
@@ -29,15 +28,13 @@
 					</view>
 					<text class="rank-score">{{item.score > 0 ? item.score.toFixed(1) : '-'}}</text>
 				</view>
-			</view>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+			</list-item>
+		<list-item class="list-foot"></list-item>
+	</list-view>
 </template>
 
 <script setup lang="uts">
-	import { fetchRanks } from '../../common/api/huangguo.uts'
+	import { fetchRanks, peekRanks } from '../../common/api/huangguo.uts'
 	import { RankItem } from '../../common/models/video.uts'
 
 	const type = ref('hot')
@@ -94,7 +91,10 @@
 	}
 
 	async function reload() {
-		loading.value = true
+		const soft = items.value.length > 0
+		if (!soft) {
+			loading.value = true
+		}
 		errorText.value = ''
 		try {
 			items.value = await fetchRanks(type.value)
@@ -112,6 +112,11 @@
 		const title = options['title'] ?? '榜单'
 		type.value = t
 		uni.setNavigationBarTitle({ title: title })
+		const cached = peekRanks(t)
+		if (cached != null) {
+			items.value = cached
+			loading.value = false
+		}
 		reload()
 	})
 </script>
@@ -122,9 +127,9 @@
 		background-color: var(--hg-bg-page);
 	}
 
-	.page-inner {
-		padding: 12px 16px 24px 16px;
-	}
+	.list-head { padding: 14px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 28px; }
 
 	.state-box {
 		padding-top: 80px;

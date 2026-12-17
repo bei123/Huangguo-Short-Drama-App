@@ -1,9 +1,18 @@
 <template>
 	<view class="page">
-	<!-- #ifdef APP -->
-	<scroll-view class="scroll" direction="vertical" @scrolltolower="onScrollLower">
-	<!-- #endif -->
-		<view class="page-inner">
+	<list-view
+		class="scroll"
+		direction="vertical"
+		refresher-default-style="none"
+		refresher-background="transparent"
+		:refresher-enabled="true"
+		:refresher-triggered="refreshing"
+		:refresher-threshold="refreshThreshold"
+		@refresherrefresh="onHomeRefresh"
+		@refresherabort="onRefreshAbort"
+		@refresherrestore="onRefreshRestore"
+	>
+		<list-item class="page-inner">
 			<!-- #ifdef APP -->
 			<view class="status-spacer" :style="statusSpacerStyle"></view>
 			<!-- #endif -->
@@ -11,216 +20,263 @@
 				<view class="brand-left">
 					<text class="brand" :style="brandFontStyle">黄果</text>
 				</view>
-				<view class="search-box">
-					<input
-						class="search-input"
-						type="text"
-						:value="keyword"
-						placeholder="搜索短剧"
-						placeholder-style="color:var(--hg-text-4)"
-						confirm-type="search"
-						@input="onSearchInput"
-						@confirm="doSearch"
-					/>
-					<text v-if="keyword.length > 0" class="search-clear" @click="clearSearch">清除</text>
-					<text class="search-go" @click="doSearch">搜索</text>
+				<view class="search-box" hover-class="quick-hover" @click="openSearch">
+					<text class="search-input" max-lines="1">搜索短剧 / 演员 / 标签</text>
+					<text class="search-go">搜索</text>
 				</view>
 			</view>
-
-			<!-- 搜索结果态 -->
-			<template v-if="searching">
-				<view v-if="searchLoading && searchItems.length == 0" class="state-box">
-					<text class="state-text">搜索中…</text>
-					<hg-skeleton kind="search"></hg-skeleton>
-				</view>
-				<view v-else-if="searchError.length > 0 && searchItems.length == 0" class="state-box" @click="doSearch">
-					<text class="state-text">{{searchError}}</text>
-					<text class="state-action">点击重试</text>
-				</view>
-				<hg-empty
-					v-else-if="searchItems.length == 0"
-					mark="搜"
-					title="没有找到相关作品"
-					desc="换个词试试，或清除后继续浏览"
-					action="清除搜索"
-					@action="clearSearch"
-				></hg-empty>
-				<view v-else class="result-list">
-					<text class="section-title result-head">「{{keyword.trim()}}」的结果</text>
-					<view v-for="item in searchItems" :key="item.id" class="result-item" @click="openVideo(item.id)">
-						<hg-cover :src="item.cover" :width="84" :height="112" :radius="8"></hg-cover>
-						<view class="result-meta">
-							<text class="result-title" max-lines="2">{{item.title}}</text>
-							<text class="result-sub">评分 {{item.score > 0 ? item.score.toFixed(1) : '-'}} · {{item.episodeCount}}集</text>
-							<text class="result-desc" max-lines="2">{{item.desc}}</text>
+			<view v-if="errorText.length > 0" class="state-box" @click="reload">
+				<text class="state-text">{{errorText}}</text>
+				<text class="state-action">点击重试</text>
+			</view>
+			<hg-skeleton v-else-if="loading" kind="home" :banner-height="bannerH"></hg-skeleton>
+		</list-item>
+		<template v-if="!loading && errorText.length == 0">
+			<list-item class="home-block">
+				<scroll-view v-if="banners.length > 0" class="banner-row" direction="horizontal" :show-scrollbar="false" :style="bannerRowStyle" @scroll="onHScroll($event, 0)">
+					<view
+						v-for="(b, i) in banners"
+						:key="'bn-' + b.id + '-' + i"
+						class="banner-item"
+						:style="bannerItemStyle"
+						@click="openVideo(b.videoId)"
+					>
+						<hg-cover :src="i < bannerPace ? b.image : ''" :priority="i == 0 ? 4 : 2" :width="bannerW" :height="bannerH" :radius="14"></hg-cover>
+						<view v-if="b.title.length > 0" class="banner-mask">
+							<text class="banner-title" max-lines="1">{{b.title}}</text>
 						</view>
 					</view>
-					<text v-if="searchLoadingMore" class="footer-tip">加载更多…</text>
-					<text v-else-if="!searchHasMore && searchItems.length > 0" class="footer-tip">没有更多了</text>
-				</view>
-			</template>
+				</scroll-view>
 
-			<!-- 首页浏览态 -->
-			<template v-else>
-				<view v-if="errorText.length > 0" class="state-box" @click="reload">
-					<text class="state-text">{{errorText}}</text>
-					<text class="state-action">点击重试</text>
-				</view>
-				<view v-else-if="loading" class="state-box">
-					<text class="state-text">{{loadHint}}</text>
-					<text v-if="probeHost.length > 0" class="state-sub">{{probeHost}}</text>
-					<hg-skeleton kind="home"></hg-skeleton>
-				</view>
-				<template v-else>
-					<view class="quick-row">
-						<view class="quick-item quick-rank" hover-class="quick-hover" @click="goRank">
-							<view class="quick-badge quick-badge-rank">
-								<image class="quick-icon" src="/static/quick/rank.png" mode="aspectFit"></image>
-							</view>
-							<text class="quick-label">热播榜</text>
+				<!-- 与官网首页一致：黄果原创 → 精选推荐 → 最近上新 → 热播短剧 → 专题 -->
+				<view class="quick-row">
+					<view class="quick-item quick-rank" hover-class="quick-hover" @click="goRank">
+						<view class="quick-badge quick-badge-rank">
+							<image class="quick-icon" src="/static/quick/rank.png" mode="aspectFit"></image>
 						</view>
-						<view class="quick-item quick-topic" hover-class="quick-hover" @click="goTopics">
-							<view class="quick-badge quick-badge-topic">
-								<image class="quick-icon" src="/static/quick/topic.png" mode="aspectFit"></image>
-							</view>
-							<text class="quick-label">专题</text>
+						<text class="quick-label">热播榜</text>
+					</view>
+					<view class="quick-item quick-topic" hover-class="quick-hover" @click="goTopics">
+						<view class="quick-badge quick-badge-topic">
+							<image class="quick-icon" src="/static/quick/topic.png" mode="aspectFit"></image>
 						</view>
-						<view class="quick-item quick-item-last quick-latest" hover-class="quick-hover" @click="goLatest">
-							<view class="quick-badge quick-badge-latest">
-								<image class="quick-icon" src="/static/quick/latest.png" mode="aspectFit"></image>
-							</view>
-							<text class="quick-label">上新</text>
+						<text class="quick-label">专题</text>
+					</view>
+					<view class="quick-item quick-item-last quick-latest" hover-class="quick-hover" @click="goLatest">
+						<view class="quick-badge quick-badge-latest">
+							<image class="quick-icon" src="/static/quick/latest.png" mode="aspectFit"></image>
+						</view>
+						<text class="quick-label">上新</text>
+					</view>
+				</view>
+
+				<scroll-view v-if="recent.length > 0" class="resume-row" direction="horizontal" :show-scrollbar="false" @scroll="onHScroll($event, 1)">
+					<view v-for="(r, i) in recent" :key="'resume-' + r.id" class="resume" @click="resumeVideo(r)">
+						<hg-cover :src="i < recentPace ? r.cover : ''" :priority="2" :width="42" :height="56" :radius="6"></hg-cover>
+						<view class="resume-info">
+							<text class="resume-name" max-lines="1">{{r.title}}</text>
+							<text class="resume-ep">继续观看 · 第{{r.lastEp}}集</text>
 						</view>
 					</view>
+				</scroll-view>
 
-					<scroll-view v-if="banners.length > 0" class="banner-row" direction="horizontal" :show-scrollbar="false" :style="bannerRowStyle">
-						<view
-							v-for="(b, i) in banners"
-							:key="'bn-' + b.id + '-' + i"
-							class="banner-item"
-							:style="bannerItemStyle"
-							@click="openVideo(b.videoId)"
-						>
-							<hg-cover :src="b.image" :width="bannerW" :height="bannerH" :radius="14"></hg-cover>
-							<view v-if="b.title.length > 0" class="banner-mask">
-								<text class="banner-title" max-lines="1">{{b.title}}</text>
-							</view>
+			</list-item>
+				<list-item v-if="originals.length > 0" class="section home-block">
+					<view class="section-head">
+						<text class="section-title" :style="sectionFontStyle">黄果原创</text>
+						<text class="section-more" @click="goOriginal">更多</text>
+					</view>
+					<scroll-view class="row" @scroll="onHScroll($event, 2)" direction="horizontal" :show-scrollbar="false">
+						<view class="rail-card" v-for="(item, i) in originals"
+							:key="'og-' + item.id">
+							<hg-video-card
+							:id="item.id"
+							:title="item.title"
+							:cover="i < originalsPace ? item.cover : ''"
+							:priority="i < 2 ? 3 : 1"
+							:score="item.score"
+							:badge="item.badge"
+							:sub="epText(item.episodeCount, item.isFinished)"
+						></hg-video-card>
 						</view>
 					</scroll-view>
+				</list-item>
 
-					<!-- 与官网首页一致：黄果原创 → 精选推荐 → 最近上新 → 热播短剧 → 专题 -->
-					<view v-if="originals.length > 0" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">黄果原创</text>
-							<text class="section-more" @click="goOriginal">更多</text>
+				<list-item v-if="featured.length > 0" class="section home-block">
+					<view class="section-head">
+						<text class="section-title" :style="sectionFontStyle">精选推荐</text>
+						<text class="section-more" @click="goFeaturedMore">更多</text>
+					</view>
+					<view v-for="(row, rowIndex) in pickRows" :key="'picks-' + rowIndex" class="pick-row">
+						<view v-for="(item, i) in row" :key="'ft-' + item.id" class="pick" :style="i == 0 ? firstPickStyle : pickStyle">
+							<hg-video-card :id="item.id" :title="item.title" :cover="item.cover" :priority="rowIndex == 0 ? 3 : 2"
+								:score="item.score" :badge="item.badge" :sub="epText(item.episodeCount, item.isFinished)"
+								:cover-w="cardW" :cover-h="cardH" :tight="true" :compact="true"></hg-video-card>
 						</view>
-						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
+					</view>
+				</list-item>
+
+				<list-item v-if="latest.length > 0" class="section home-block">
+					<view class="section-head">
+						<text class="section-title" :style="sectionFontStyle">最近上新</text>
+						<text class="section-more" @click="goLatest">更多</text>
+					</view>
+					<scroll-view class="row" @scroll="onHScroll($event, 3)" direction="horizontal" :show-scrollbar="false">
+						<view class="rail-card" v-for="(item, i) in latest"
+							:key="'lt-' + item.id">
 							<hg-video-card
-								v-for="item in originals"
-								:key="'og-' + item.id"
-								:id="item.id"
-								:title="item.title"
-								:cover="item.cover"
-								:score="item.score"
-								:badge="item.badge"
-								:sub="epText(item.episodeCount, item.isFinished)"
-							></hg-video-card>
-						</scroll-view>
-					</view>
-
-					<view v-if="featured.length > 0" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">精选推荐</text>
-							<text class="section-more" @click="goFeaturedMore">更多</text>
+							:id="item.id"
+							:title="item.title"
+							:cover="i < latestPace ? item.cover : ''"
+							:priority="i < 2 ? 2 : 1"
+							:score="item.score"
+							:badge="item.badge"
+							:sub="epText(item.episodeCount, item.isFinished)"
+						></hg-video-card>
 						</view>
-						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
-							<hg-video-card
-								v-for="item in featured"
-								:key="'ft-' + item.id"
-								:id="item.id"
-								:title="item.title"
-								:cover="item.cover"
-								:score="item.score"
-								:badge="item.badge"
-								:sub="epText(item.episodeCount, item.isFinished)"
-							></hg-video-card>
-						</scroll-view>
-					</view>
+					</scroll-view>
+				</list-item>
 
-					<view v-if="latest.length > 0" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">最近上新</text>
-							<text class="section-more" @click="goLatest">更多</text>
-						</view>
-						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
-							<hg-video-card
-								v-for="item in latest"
-								:key="'lt-' + item.id"
-								:id="item.id"
-								:title="item.title"
-								:cover="item.cover"
-								:score="item.score"
-								:badge="item.badge"
-								:sub="epText(item.episodeCount, item.isFinished)"
-							></hg-video-card>
-						</scroll-view>
+				<list-item v-if="hotList.length > 0" class="section home-block">
+					<view class="section-head">
+						<text class="section-title" :style="sectionFontStyle">热播短剧</text>
+						<text class="section-more" @click="goRank">更多</text>
 					</view>
+					<view v-for="(item, i) in hotList" :key="'ht-' + item.id" class="rank" hover-class="quick-hover" @click="openVideo(item.id)">
+						<text class="rank-num" :class="i < 3 ? 'rank-top' : ''">{{i + 1}}</text>
+						<hg-cover :src="i < hotPace ? item.cover : ''" :priority="i < 3 ? 2 : 1" :width="48" :height="64" :radius="6"></hg-cover>
+						<view class="resume-info">
+							<text class="resume-name" max-lines="1">{{item.title}}</text>
+							<text v-if="item.episodeCount > 0" class="rank-meta">{{epText(item.episodeCount, item.isFinished)}}</text>
+						</view>
+						<text v-if="item.score > 0" class="rank-score">{{item.score.toFixed(1)}} 分</text>
+					</view>
+				</list-item>
 
-					<view v-if="hotList.length > 0" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">热播短剧</text>
-							<text class="section-more" @click="goRank">更多</text>
-						</view>
-						<scroll-view class="row" direction="horizontal" :show-scrollbar="false">
-							<hg-video-card
-								v-for="item in hotList"
-								:key="'ht-' + item.id"
-								:id="item.id"
-								:title="item.title"
-								:cover="item.cover"
-								:score="item.score"
-								:badge="item.badge"
-								:sub="epText(item.episodeCount, item.isFinished)"
-							></hg-video-card>
-						</scroll-view>
+				<list-item v-if="topicRec.length > 0" class="section home-block">
+					<view class="section-head">
+						<text class="section-title" :style="sectionFontStyle">专题推荐</text>
+						<text class="section-more" @click="goTopics">更多</text>
 					</view>
-
-					<view v-if="topicRec.length > 0" class="section">
-						<view class="section-head">
-							<text class="section-title" :style="sectionFontStyle">专题推荐</text>
-							<text class="section-more" @click="goTopics">更多</text>
+					<scroll-view class="topic-row" direction="horizontal" :show-scrollbar="false" @scroll="onHScroll($event, 4)">
+						<view v-for="(t, i) in topicRec" :key="'tp-' + t.id" class="topic-item" @click="openTopic(t.slug, t.title)">
+							<hg-cover :src="i < topicPace ? t.cover : ''" :priority="1" :width="168" :height="94" :radius="10"></hg-cover>
+							<text class="topic-title" max-lines="1">{{t.title}}</text>
+							<text class="topic-sub" max-lines="1">{{t.videoCount}} 部作品</text>
 						</view>
-						<scroll-view class="topic-row" direction="horizontal" :show-scrollbar="false">
-							<view v-for="t in topicRec" :key="'tp-' + t.id" class="topic-item" @click="openTopic(t.slug, t.title)">
-								<hg-cover :src="t.cover" :width="168" :height="94" :radius="10"></hg-cover>
-								<text class="topic-title" max-lines="1">{{t.title}}</text>
-								<text class="topic-sub" max-lines="1">{{t.videoCount}} 部作品</text>
-							</view>
-						</scroll-view>
-					</view>
-				</template>
+					</scroll-view>
+				</list-item>
 			</template>
-			<view class="bottom-space" :style="bottomGapStyle"></view>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+		<list-item class="bottom-space" :style="bottomGapStyle"></list-item>
+		<!-- 刷新图标放在安全区下方，避免被挖孔或刘海挡住 -->
+		<list-item slot="refresher" class="refresh-slot" :style="refreshSlotStyle">
+			<view class="refresh-icon-box">
+				<view class="refresh-ring" :style="refreshRingStyle"></view>
+			</view>
+		</list-item>
+	</list-view>
 	</view>
 </template>
 
 <script setup lang="uts">
-	import { fetchHome, fetchSearch, fetchVideoDetail, fetchRanks } from '../../common/api/huangguo.uts'
+	import { fetchHome, fetchVideoDetail, fetchRanks } from '../../common/api/huangguo.uts'
 	import { fetchOriginalVideos, fetchHomeSsrRows } from '../../common/api/content.uts'
-	import { ensureEndpointReady, onProbeProgress, isProbeDone, ProbeProgress } from '../../common/http/endpoint-probe.uts'
+	import { ensureEndpointReady } from '../../common/http/endpoint-probe.uts'
 	import { HomeBanner, VideoCard, CateRec, TopicLite, RankItem } from '../../common/models/video.uts'
 	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
 	import {
-		getWindowWidth, getSafeTop, getTabBottomGap, refreshLayout
+		gridColumnCount, getWindowWidth, getSafeTop, getTabBottomGap, refreshLayout
 	} from '../../common/ui/layout.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 
+	import { fetchMyHistory, peekMyHistoryCache } from '../../common/api/interact.uts'
+	import { HistoryItem } from '../../common/models/extra.uts'
+	import { isLoggedIn, getSessionRevision } from '../../common/auth/session.uts'
+
 	refreshLayout()
 	const winW = ref(getWindowWidth())
+	const columns = ref(gridColumnCount())
+	const originalsOffset = ref(0)
+	const latestOffset = ref(0)
+	const bannerOffset = ref(0)
+	const recentOffset = ref(0)
+	const topicOffset = ref(0)
+	// 先放开当前屏，快速滑动时每次只多放 1～2 张，避免一次把后面的封面全部塞进下载队列。
+	const bannerPace = ref(1)
+	const recentPace = ref(2)
+	const originalsPace = ref(4)
+	const latestPace = ref(4)
+	const topicPace = ref(3)
+	const hotPace = ref(4)
+	const hotList = ref<VideoCard[]>([] as VideoCard[])
+	let paceTimer: number = 0
+
+	function railTarget(offset: number, step: number): number {
+		const width = winW.value > 120 ? winW.value : 360
+		const size = step > 0 ? step : 1
+		return Math.ceil((width + offset) / size) + 1
+	}
+
+	function bumpPace(current: number, target: number): number {
+		if (current >= target) {
+			return current
+		}
+		const gap = target - current
+		const step = gap > 4 ? 1 : 2
+		return current + step
+	}
+
+	function pumpPaces() {
+		const screen = winW.value > 120 ? winW.value : 360
+		const bannerTarget = railTarget(bannerOffset.value, screen - 20)
+		const recentTarget = railTarget(recentOffset.value, 214)
+		const originalTarget = railTarget(originalsOffset.value, 132)
+		const latestTarget = railTarget(latestOffset.value, 132)
+		const topicTarget = railTarget(topicOffset.value, 180)
+		bannerPace.value = bumpPace(bannerPace.value, bannerTarget)
+		recentPace.value = bumpPace(recentPace.value, recentTarget)
+		originalsPace.value = bumpPace(originalsPace.value, originalTarget)
+		latestPace.value = bumpPace(latestPace.value, latestTarget)
+		topicPace.value = bumpPace(topicPace.value, topicTarget)
+		const hotTarget = hotList.value.length
+		if (hotTarget > 0) {
+			hotPace.value = bumpPace(hotPace.value, hotTarget)
+		}
+		const hotPending = hotTarget > 0 && hotPace.value < hotTarget
+		const pending = bannerPace.value < bannerTarget || recentPace.value < recentTarget || originalsPace.value < originalTarget || latestPace.value < latestTarget || topicPace.value < topicTarget || hotPending
+		if (pending && paceTimer == 0) {
+			paceTimer = setTimeout(() => {
+				paceTimer = 0
+				pumpPaces()
+			}, 90)
+		}
+	}
+
+	function onHScroll(e: UniScrollEvent, kind: number) {
+		const raw = e.detail.scrollLeft
+		const left = raw > 0 ? raw : 0
+		if (kind == 0 && left > bannerOffset.value) {
+			bannerOffset.value = left
+		} else if (kind == 1 && left > recentOffset.value) {
+			recentOffset.value = left
+		} else if (kind == 2 && left > originalsOffset.value) {
+			originalsOffset.value = left
+		} else if (kind == 3 && left > latestOffset.value) {
+			latestOffset.value = left
+		} else if (kind == 4 && left > topicOffset.value) {
+			topicOffset.value = left
+		}
+		pumpPaces()
+	}
+
+	const pickWidth = computed((): number => Math.max(1, winW.value - 32))
+	const cardW = computed((): number => Math.max(1, Math.floor((pickWidth.value - (columns.value - 1) * 10) / columns.value)))
+	const firstPickStyle = computed((): string => 'width:' + cardW.value + 'px;margin-left:0px;')
+	const pickStyle = computed((): string => {
+		const gap = Math.floor((pickWidth.value - cardW.value * columns.value) / (columns.value - 1))
+		return 'width:' + cardW.value + 'px;margin-left:' + Math.max(0, gap) + 'px;'
+	})
+	const cardH = computed((): number => Math.floor(cardW.value * 4 / 3))
 	const bannerW = ref(Math.max(200, winW.value - 32))
 	// Banner 实测 1920×640（3:1）；用 0.5 会裁掉左右（任意门标题在左侧）
 	const bannerH = ref(Math.floor(bannerW.value / 3))
@@ -228,13 +284,19 @@
 	const bannerItemStyle = ref('width:' + bannerW.value + 'px;height:' + bannerH.value + 'px;')
 	const bottomGapStyle = ref('height:' + getTabBottomGap() + 'px')
 	const statusSpacerStyle = ref('height:' + getSafeTop() + 'px')
+	const refreshing = ref(false)
+	const refreshThreshold = ref(getSafeTop() + 44)
+	const refreshSlotStyle = ref('width:' + (winW.value > 120 ? winW.value : 360) + 'px;height:' + refreshThreshold.value + 'px')
+	const refreshRingStyle = ref('transform:rotate(0deg)')
+	let refreshSpinTimer: number = 0
+	let refreshAngle: number = 0
 	const brandFontStyle = ref(fontStyle(28))
-	const sectionFontStyle = ref(fontStyle(17))
+	const sectionFontStyle = ref(fontStyle(18))
 	let layoutRetryTimer: number = 0
 
 	function syncLayoutStyles() {
-		refreshLayout()
 		refreshTypeScale()
+		columns.value = gridColumnCount()
 		let w = getWindowWidth()
 		// 冷启动偶发 windowWidth=0，避免 Banner 算出异常高度后撑成竖图
 		if (w < 120) {
@@ -244,6 +306,8 @@
 		const nextBannerH = Math.floor(nextBannerW / 3)
 		const nextGap = getTabBottomGap()
 		const nextSafe = getSafeTop()
+		const nextRefreshH = nextSafe + 44
+		const nextRefreshStyle = 'width:' + w + 'px;height:' + nextRefreshH + 'px'
 		const sizeChanged = winW.value != w || bannerW.value != nextBannerW || bannerH.value != nextBannerH
 		const gapChanged = bottomGapStyle.value != ('height:' + nextGap + 'px')
 		const safeChanged = statusSpacerStyle.value != ('height:' + nextSafe + 'px')
@@ -255,9 +319,12 @@
 			bannerItemStyle.value = 'width:' + nextBannerW + 'px;height:' + nextBannerH + 'px;'
 			bottomGapStyle.value = 'height:' + nextGap + 'px'
 			statusSpacerStyle.value = 'height:' + nextSafe + 'px'
+			refreshThreshold.value = nextRefreshH
+			refreshSlotStyle.value = nextRefreshStyle
 		}
 		brandFontStyle.value = fontStyle(28)
-		sectionFontStyle.value = fontStyle(17)
+		sectionFontStyle.value = fontStyle(18)
+		pumpPaces()
 		// 窗口度量若仍不可靠，短延迟再校一次（切 Tab 回来就正常就是这个时机）
 		if (getWindowWidth() < 120) {
 			if (layoutRetryTimer != 0) {
@@ -275,48 +342,114 @@
 	}
 
 	const loading = ref(true)
-	const loadHint = ref('正在选择最快线路…')
-	const probeHost = ref('')
 	const errorText = ref('')
 	const banners = ref<HomeBanner[]>([] as HomeBanner[])
 	const originals = ref<VideoCard[]>([] as VideoCard[])
 	const featured = ref<VideoCard[]>([] as VideoCard[])
 	const latest = ref<VideoCard[]>([] as VideoCard[])
-	const hotList = ref<VideoCard[]>([] as VideoCard[])
 	const topicRec = ref<TopicLite[]>([] as TopicLite[])
 	// 与官网首屏横滑量接近，少挂封面减轻解密排队
 	const HOME_ROW_SIZE = 8
+	const HOME_KEY = 'hg_public_home_v1'
+	type HomeSnapshot = {
+		at: number
+		banners: HomeBanner[]
+		featured: VideoCard[]
+		latest: VideoCard[]
+		topics: TopicLite[]
+		originals: VideoCard[]
+		hot: VideoCard[]
+	}
+	let generation = 0
+	let homeFetchedAt = 0
+	let snapshotTimer = 0
 
-	onProbeProgress((p: ProbeProgress) => {
-		// 内容已出来后不再改提示，避免「探测中」盖在首页上
-		if (!loading.value) {
+	// 公共内容与账号历史分开，过期快照不展示。
+	function restoreHome() {
+		try {
+			const raw = uni.getStorageSync(HOME_KEY) as string | null
+			if (raw == null || raw.length < 2) return
+			const saved = JSON.parse<HomeSnapshot>(raw)
+			if (saved == null || !(saved.at > Date.now() - 6 * 3600000 && saved.at <= Date.now())) return
+			if (!Array.isArray(saved.banners) || !Array.isArray(saved.featured) || !Array.isArray(saved.latest) || !Array.isArray(saved.topics) || !Array.isArray(saved.originals) || !Array.isArray(saved.hot)) return
+			banners.value = saved.banners
+			featured.value = saved.featured
+			latest.value = saved.latest
+			topicRec.value = saved.topics
+			originals.value = saved.originals
+			hotList.value = saved.hot
+			loading.value = false
+			errorText.value = ''
+			pumpPaces()
+		} catch (_) { }
+	}
+
+	function saveHomeSoon() {
+		if (snapshotTimer != 0) clearTimeout(snapshotTimer)
+		snapshotTimer = setTimeout(() => {
+			snapshotTimer = 0
+			try {
+				const saved: HomeSnapshot = {
+					at: homeFetchedAt, banners: banners.value.slice(0, 8), featured: featured.value.slice(0, 8),
+					latest: latest.value.slice(0, 8), topics: topicRec.value.slice(0, 8),
+					originals: originals.value.slice(0, 8), hot: hotList.value.slice(0, 8)
+				}
+				const raw = JSON.stringify(saved)
+				if (raw != null && raw.length < 180000) uni.setStorage({ key: HOME_KEY, data: raw })
+			} catch (_) { }
+		}, 420)
+	}
+
+	// 固定每行的卡片数，避免不同端像素取整后末列被挤到下一行。
+	const pickRows = computed((): VideoCard[][] => {
+		const rows: VideoCard[][] = []
+		const count = columns.value
+		const list = featured.value
+		if (list.length > 0) rows.push(list.slice(0, count))
+		if (list.length > count) rows.push(list.slice(count, count * 2))
+		return rows
+	})
+	const recent = ref<HistoryItem[]>([] as HistoryItem[])
+	let historyRequest = 0
+	let historyOwner = -1
+
+	function showRecent(list: HistoryItem[]) {
+		recent.value = list.filter((r: HistoryItem): boolean => r.videoId.length > 0 && r.videoId != '0' && r.lastEp > 0 && r.targetType == 'video').slice(0, 5)
+	}
+
+	function refreshRecent(force: boolean = false) {
+		historyRequest++
+		const request = historyRequest
+		const owner = getSessionRevision()
+		if (owner != historyOwner || !isLoggedIn()) {
+			recent.value = [] as HistoryItem[]
+			historyOwner = owner
+		}
+		if (!isLoggedIn()) return
+		const cached = peekMyHistoryCache(false)
+		if (!force && cached != null) {
+			showRecent(cached.items)
 			return
 		}
-		if (p.phase == 'done') {
-			loadHint.value = '加载首页…'
-			if (p.bestHost.length > 0) {
-				probeHost.value = p.bestHost + (p.bestMs > 0 ? (' · ' + p.bestMs + 'ms') : '')
-			}
-			return
+		const stale = peekMyHistoryCache(true)
+		if (stale != null) {
+			showRecent(stale.items)
 		}
-		loadHint.value = p.message.length > 0 ? p.message : '正在选择最快线路…'
-		if (p.bestHost.length > 0) {
-			probeHost.value = p.bestHost + (p.bestMs > 0 ? (' · ' + p.bestMs + 'ms') : '')
-		}
-	})
+		fetchMyHistory(1).then((res) => {
+			// 切换账号、离开页面后丢弃旧请求。
+			if (request != historyRequest || owner != getSessionRevision() || !isLoggedIn()) return
+			showRecent(res.items)
+		}).catch((_: any) => { })
+	}
 
-	const keyword = ref('')
-	const searching = ref(false)
-	const searchLoading = ref(false)
-	const searchLoadingMore = ref(false)
-	const searchError = ref('')
-	const searchItems = ref<VideoCard[]>([] as VideoCard[])
-	const searchPage = ref(1)
-	const searchPages = ref(1)
+	function resumeVideo(r: HistoryItem) {
+		if (historyOwner != getSessionRevision() || !isLoggedIn()) return
+		uni.navigateTo({ url: '/pages/detail/detail?id=' + encodeURIComponent(r.videoId) + '&ep=' + r.lastEp.toString() })
+	}
 
-	const searchHasMore = computed((): boolean => {
-		return searchPage.value < searchPages.value
-	})
+	function openSearch() {
+		uni.navigateTo({ url: '/pages/search/search' })
+	}
 
 	function epText(count: number, finished: boolean): string {
 		if (count <= 0) {
@@ -401,71 +534,6 @@
 		})
 	}
 
-	function onSearchInput(e: UniInputEvent) {
-		keyword.value = e.detail.value
-	}
-
-	function clearSearch() {
-		keyword.value = ''
-		searching.value = false
-		searchItems.value = [] as VideoCard[]
-		searchError.value = ''
-		searchPage.value = 1
-		searchPages.value = 1
-	}
-
-	async function doSearch() {
-		const q = keyword.value.trim()
-		if (q.length == 0) {
-			uni.showToast({ title: '请输入关键词', icon: 'none' })
-			return
-		}
-		searching.value = true
-		searchLoading.value = true
-		searchError.value = ''
-		searchItems.value = [] as VideoCard[]
-		searchPage.value = 1
-		try {
-			const res = await fetchSearch(q, 1)
-			searchItems.value = res.items
-			searchPage.value = res.page
-			searchPages.value = res.pages
-		} catch (e) {
-			searchError.value = '搜索失败，点击重试'
-			console.log('[home] search fail ' + e)
-		} finally {
-			searchLoading.value = false
-		}
-	}
-
-	async function loadMoreSearch() {
-		if (!searching.value || !searchHasMore.value || searchLoadingMore.value || searchLoading.value) {
-			return
-		}
-		searchLoadingMore.value = true
-		try {
-			const next = searchPage.value + 1
-			const res = await fetchSearch(keyword.value.trim(), next)
-			const merged = searchItems.value.slice(0)
-			for (let i = 0; i < res.items.length; i++) {
-				merged.push(res.items[i])
-			}
-			searchItems.value = merged
-			searchPage.value = res.page
-			searchPages.value = res.pages
-		} catch (e) {
-			console.log('[home] search more fail ' + e)
-		} finally {
-			searchLoadingMore.value = false
-		}
-	}
-
-	function onScrollLower() {
-		if (searching.value) {
-			loadMoreSearch()
-		}
-	}
-
 	function findCardTitle(cards: VideoCard[], videoId: string): string {
 		for (let i = 0; i < cards.length; i++) {
 			if (cards[i].id == videoId) {
@@ -524,7 +592,7 @@
 	}
 
 	// 本地列表对不上的 Banner，再拉详情补剧名（不挡首屏）
-	async function fillBannerTitlesRemote(list: HomeBanner[]) {
+	async function fillBannerTitlesRemote(list: HomeBanner[], request: number) {
 		const need: number[] = [] as number[]
 		for (let i = 0; i < list.length; i++) {
 			if (list[i].title.length == 0 && list[i].videoId.length > 0 && list[i].videoId != '0') {
@@ -536,6 +604,7 @@
 		}
 		const next = list.slice(0)
 		for (let n = 0; n < need.length; n++) {
+			if (request != generation) return
 			const idx = need[n]
 			try {
 				const detail = await fetchVideoDetail(next[idx].videoId)
@@ -553,49 +622,57 @@
 				console.log('[home] banner title fail ' + next[idx].videoId + ' ' + e)
 			}
 		}
+		if (request != generation) return
 		banners.value = next
+		saveHomeSoon()
 	}
 
 	async function reload() {
+		const request = ++generation
 		// 已有内容时不要 loading=true，否则整表卸载会触发 Vapor itemId 空指针
-		const soft = featured.value.length > 0 || latest.value.length > 0 || originals.value.length > 0 || banners.value.length > 0
+		const soft = hotList.value.length > 0 || topicRec.value.length > 0 || featured.value.length > 0 || latest.value.length > 0 || originals.value.length > 0 || banners.value.length > 0
 		if (!soft) {
 			loading.value = true
 		}
 		errorText.value = ''
-		loadHint.value = isProbeDone() ? '加载首页…' : '正在选择最快线路…'
 		try {
 			await ensureEndpointReady()
-			loadHint.value = '加载首页…'
+			if (request != generation) return
 			const data = await fetchHome()
+			if (request != generation) return
+			homeFetchedAt = Date.now()
 			// 先用接口 featured 占位；下方用官网 SSR 精选覆盖
 			featured.value = data.featured
 			latest.value = data.latest
 			topicRec.value = data.topicRec
 			const filled = fillBannerTitlesLocal(data.banners, data.featured, data.latest, data.cateRec)
 			banners.value = filled
-			fillBannerTitlesRemote(filled)
+			fillBannerTitlesRemote(filled, request)
+			saveHomeSoon()
 			loading.value = false
 			// 数据落地后再锁一次 Banner 尺寸，避免冷启动首帧竖撑
 			syncLayoutStyles()
-			setTimeout(() => {
-				syncLayoutStyles()
-			}, 320)
 			// 精选+热播共用一次首页 HTML；原创并行
 			fetchHomeSsrRows().then((rows) => {
+				if (request != generation) return
+				saveHomeSoon()
 				if (rows.featured.length > 0) {
 					featured.value = takeCards(rows.featured, HOME_ROW_SIZE)
 				}
 				if (rows.hot.length > 0) {
 					hotList.value = takeCards(rows.hot, HOME_ROW_SIZE)
+					pumpPaces()
 				} else {
 					fetchRanks('hot').then((ranks) => {
+						if (request != generation) return
+						saveHomeSoon()
 						const fallback: VideoCard[] = [] as VideoCard[]
 						const n = ranks.length < HOME_ROW_SIZE ? ranks.length : HOME_ROW_SIZE
 						for (let i = 0; i < n; i++) {
 							fallback.push(rankToCard(ranks[i]))
 						}
 						hotList.value = fallback
+						pumpPaces()
 					}).catch((e2: any) => {
 						console.log('[home] hot ranks fail ' + e2)
 					})
@@ -604,39 +681,107 @@
 				console.log('[home] ssr rows fail ' + e)
 			})
 			fetchOriginalVideos(1).then((res) => {
+				if (request != generation) return
+				saveHomeSoon()
 				originals.value = takeCards(res.items, HOME_ROW_SIZE)
 			}).catch((e: any) => {
 				console.log('[home] original fail ' + e)
 			})
 		} catch (e) {
-			errorText.value = '首页加载失败，点击重试'
+			if (request != generation) return
+			if (!soft && loading.value) errorText.value = '首页加载失败'
 			console.log('[home] fail ' + e)
 			loading.value = false
 		}
 	}
 
+	// 封面按可见范围加载，读本地快照不会再一次拉起整页图片。
+	restoreHome()
+
 	onLoad(() => {
 		reload()
 	})
 
+	function stopRefreshSpin(): void {
+		if (refreshSpinTimer != 0) {
+			clearTimeout(refreshSpinTimer)
+			refreshSpinTimer = 0
+		}
+		refreshAngle = 0
+		refreshRingStyle.value = 'transform:rotate(0deg)'
+	}
+
+	let tickRefreshSpin: (() => void) | null = null
+	tickRefreshSpin = (): void => {
+		if (!refreshing.value) {
+			return
+		}
+		refreshAngle = refreshAngle + 30
+		if (refreshAngle >= 360) {
+			refreshAngle = 0
+		}
+		refreshRingStyle.value = 'transform:rotate(' + refreshAngle + 'deg)'
+		refreshSpinTimer = setTimeout(() => {
+			if (tickRefreshSpin != null) {
+				tickRefreshSpin!()
+			}
+		}, 40)
+	}
+
+	function finishHomeRefresh(): void {
+		refreshing.value = false
+		stopRefreshSpin()
+	}
+
 	onShow(() => {
 		syncTypeStyles()
+		refreshRecent()
 		try {
 			syncLiquidTabIndex('/pages/home/home')
 		} catch (_) { }
 	})
 
-	onPullDownRefresh(() => {
-		if (searching.value) {
-			doSearch().then(() => {
-				uni.stopPullDownRefresh()
-			})
-		} else {
-			reload().then(() => {
-				uni.stopPullDownRefresh()
-			})
-		}
+	onUnload(() => {
+		generation++
+		if (paceTimer != 0) clearTimeout(paceTimer)
+		paceTimer = 0
+		if (snapshotTimer != 0) clearTimeout(snapshotTimer)
+		historyRequest++
+		if (layoutRetryTimer != 0) clearTimeout(layoutRetryTimer)
+		finishHomeRefresh()
 	})
+
+	onHide(() => {
+		historyRequest++
+	})
+
+	onResize(() => {
+		syncLayoutStyles()
+	})
+
+	function onHomeRefresh(): void {
+		if (refreshing.value) {
+			return
+		}
+		refreshing.value = true
+		if (tickRefreshSpin != null) {
+			tickRefreshSpin!()
+		}
+		refreshRecent(true)
+		reload().then(() => {
+			finishHomeRefresh()
+		})
+	}
+
+	function onRefreshAbort(): void {
+		finishHomeRefresh()
+	}
+
+	function onRefreshRestore(): void {
+		if (!refreshing.value) {
+			stopRefreshSpin()
+		}
+	}
 </script>
 
 <style>
@@ -649,6 +794,7 @@
 		flex: 1;
 	}
 
+	.home-block { padding-left: 16px; padding-right: 16px; }
 	.page-inner {
 		padding-left: 16px;
 		padding-right: 16px;
@@ -658,6 +804,32 @@
 
 	.status-spacer {
 		width: 100%;
+	}
+
+	.refresh-slot {
+		background-color: var(--hg-bg-page);
+		align-items: center;
+		justify-content: flex-end;
+	}
+
+	.refresh-icon-box {
+		width: 28px;
+		height: 28px;
+		margin-bottom: 8px;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.refresh-ring {
+		width: 18px;
+		height: 18px;
+		border-width: 2px;
+		border-style: solid;
+		border-top-color: var(--hg-gold);
+		border-right-color: var(--hg-gold);
+		border-bottom-color: var(--hg-border);
+		border-left-color: var(--hg-border);
+		border-radius: 9px;
 	}
 
 	.brand-bar {
@@ -694,18 +866,9 @@
 
 	.search-input {
 		flex: 1;
-		height: 44px;
-		color: var(--hg-text);
-		font-size: 15px;
-	}
-
-	.search-clear {
 		color: var(--hg-text-3);
 		font-size: 14px;
-		margin-right: 8px;
-		padding: 10px 8px;
-		min-width: 44px;
-		text-align: center;
+		text-overflow: ellipsis;
 	}
 
 	.search-go {
@@ -723,12 +886,6 @@
 		align-items: center;
 	}
 
-	.state-sub {
-		margin-top: 8px;
-		color: var(--hg-gold);
-		font-size: 12px;
-	}
-
 	.state-text {
 		color: var(--hg-text-3);
 		font-size: 14px;
@@ -743,14 +900,15 @@
 
 	.quick-row {
 		flex-direction: row;
-		margin-bottom: 18px;
+		margin-bottom: 0;
 	}
 
 	.quick-item {
 		flex: 1;
 		flex-direction: row;
 		align-items: center;
-		padding: 12px 10px;
+		padding: 12px 4px;
+		justify-content: center;
 		margin-right: 8px;
 		background-color: var(--hg-search-bg);
 		border-radius: 14px;
@@ -783,12 +941,12 @@
 	}
 
 	.quick-badge {
-		width: 32px;
-		height: 32px;
+		width: 28px;
+		height: 28px;
 		border-radius: 10px;
 		align-items: center;
 		justify-content: center;
-		margin-right: 8px;
+		margin-right: 4px;
 	}
 
 	.quick-badge-rank {
@@ -816,7 +974,7 @@
 
 	.banner-row {
 		flex-direction: row;
-		margin-bottom: 8px;
+		margin-bottom: 16px;
 		overflow: hidden;
 	}
 
@@ -833,31 +991,31 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		padding: 14px 14px 12px 14px;
-		background-color: var(--hg-overlay-on-cover);
+		padding: 32px 14px 10px 14px;
+		background-image: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.85));
 	}
 
 	.banner-title {
-		color: var(--hg-text);
+		color: #FFFFFF;
 		font-size: 15px;
 		font-weight: bold;
 		text-overflow: ellipsis;
 	}
 
 	.section {
-		margin-top: 20px;
+		margin-top: 12px;
 	}
 
 	.section-head {
 		flex-direction: row;
 		justify-content: space-between;
 		align-items: center;
-		margin-bottom: 12px;
+		margin-bottom: 4px;
 	}
 
 	.section-title {
 		color: var(--hg-text);
-		font-size: 17px;
+		font-size: 18px;
 		font-weight: bold;
 	}
 
@@ -866,9 +1024,10 @@
 		font-size: 13px;
 	}
 
+	.rail-card { width: 132px; height: 232px; flex-shrink: 0; }
 	.row {
 		/* 封面 120×160（3:4）+ 双行标题/副标题 */
-		height: 248px;
+		height: 232px;
 		flex-direction: row;
 	}
 
@@ -897,51 +1056,27 @@
 		text-overflow: ellipsis;
 	}
 
-	.result-head {
-		margin-bottom: 14px;
-		margin-top: 4px;
-	}
-
-	.result-item {
-		flex-direction: row;
-		margin-bottom: 12px;
-		padding: 10px;
-		background-color: var(--hg-surface);
+	.pick-row { flex-direction: row; flex-wrap: nowrap; margin-bottom: 16px; }
+	.pick { flex-shrink: 0; overflow: hidden; }
+	.resume-row { margin-top: 16px; height: 72px; flex-direction: row; }
+	.resume {
+		width: 204px;
+		flex-shrink: 0;
+		margin-right: 10px;
+		padding: 8px;
 		border-radius: 12px;
+		background-color: var(--hg-surface);
+		flex-direction: row;
+		align-items: center;
 	}
-
-	.result-meta {
-		flex: 1;
-		margin-left: 12px;
-		justify-content: center;
-	}
-
-	.result-title {
-		color: var(--hg-text);
-		font-size: 15px;
-		font-weight: bold;
-		text-overflow: ellipsis;
-	}
-
-	.result-sub {
-		margin-top: 6px;
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-
-	.result-desc {
-		margin-top: 6px;
-		color: var(--hg-text-3);
-		font-size: 12px;
-		text-overflow: ellipsis;
-	}
-
-	.footer-tip {
-		text-align: center;
-		color: var(--hg-text-3);
-		font-size: 12px;
-		padding: 12px;
-	}
+	.resume-info { flex: 1; margin-left: 12px; justify-content: center; }
+	.resume-name { font-size: 15px; font-weight: bold; color: var(--hg-text); text-overflow: ellipsis; }
+	.resume-ep { margin-top: 5px; color: var(--hg-gold); font-size: 12px; }
+	.rank { flex-direction: row; align-items: center; padding: 6px 0; }
+	.rank-num { width: 30px; font-size: 19px; font-weight: bold; color: var(--hg-text-3); }
+	.rank-top { color: var(--hg-gold); }
+	.rank-score { margin-left: 8px; font-size: 14px; color: var(--hg-gold); font-weight: bold; }
+	.rank-meta { margin-top: 6px; font-size: 12px; color: var(--hg-text-3); }
 
 	.bottom-space {
 		height: 20px;

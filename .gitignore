@@ -8,3 +8,4 @@ SSL/
 node_modules/
 relay/.wrangler/
 .codex/
+AGENTS.md

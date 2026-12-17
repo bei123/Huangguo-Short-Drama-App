@@ -1,36 +1,36 @@
 <template>
-	<!-- #ifdef APP -->
-	<scroll-view class="page" direction="vertical" @scrolltolower="loadMore">
-	<!-- #endif -->
-		<view class="page-inner">
-			<view v-if="loading" class="state-box">
+	<list-view class="page" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+		<list-item v-if="loading" class="list-head">
+			<view class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
-			<template v-else-if="profile != null">
-				<view class="head">
-					<view class="avatar" :style="{ backgroundColor: profile!.avatarColor }">
-						<text class="avatar-text">{{avatarLetter}}</text>
-					</view>
-					<view class="head-meta">
-						<text class="name">{{profile!.nickname}}</text>
-						<text class="sign">{{profile!.sign.length > 0 ? profile!.sign : profile!.desc}}</text>
-					</view>
-					<text class="follow-btn" @click="toggleFollow">{{following ? '已关注' : '关注'}}</text>
+		</list-item>
+		<list-item v-else-if="profile != null" class="list-head">
+			<view class="head">
+				<view class="avatar" :style="{ backgroundColor: profile!.avatarColor }">
+					<text class="avatar-text">{{avatarLetter}}</text>
 				</view>
-				<view class="stats">
-					<text class="stat">粉丝 {{profile!.followers}}</text>
-					<text class="stat">视频 {{profile!.videoCount}}</text>
-					<text class="stat">图文 {{profile!.postCount}}</text>
-					<text class="stat">获赞 {{formatHot(profile!.likeCount)}}</text>
+				<view class="head-meta">
+					<text class="name">{{profile!.nickname}}</text>
+					<text class="sign">{{profile!.sign.length > 0 ? profile!.sign : profile!.desc}}</text>
 				</view>
-
-				<view class="tabs">
-					<text class="tab" :class="tab == 'video' ? 'tab-on' : ''" @click="switchTab('video')">视频 {{profile!.videoCount}}</text>
-					<text class="tab" :class="tab == 'post' ? 'tab-on' : ''" @click="switchTab('post')">帖子 {{profile!.postCount}}</text>
-				</view>
-
-				<view v-if="tab == 'video'" class="grid">
-					<view v-for="item in videos" :key="item.id" class="grid-card">
+				<text class="follow-btn" @click="toggleFollow">{{following ? '已关注' : '关注'}}</text>
+			</view>
+			<view class="stats">
+				<text class="stat">粉丝 {{profile!.followers}}</text>
+				<text class="stat">视频 {{profile!.videoCount}}</text>
+				<text class="stat">图文 {{profile!.postCount}}</text>
+				<text class="stat">获赞 {{formatHot(profile!.likeCount)}}</text>
+			</view>
+			<view class="tabs">
+				<text class="tab" :class="tab == 'video' ? 'tab-on' : ''" @click="switchTab('video')">视频 {{profile!.videoCount}}</text>
+				<text class="tab" :class="tab == 'post' ? 'tab-on' : ''" @click="switchTab('post')">帖子 {{profile!.postCount}}</text>
+			</view>
+		</list-item>
+		<template v-if="!loading && profile != null && tab == 'video'">
+			<list-item v-for="(row, rowIndex) in videoRows" :key="'av-' + rowIndex" class="list-cell">
+				<view class="grid">
+					<view v-for="item in row" :key="item.id" class="grid-card">
 						<hg-video-card
 							:id="item.id"
 							:title="item.title"
@@ -43,21 +43,24 @@
 						></hg-video-card>
 					</view>
 				</view>
-				<view v-else>
-					<view v-for="it in posts" :key="it.id" class="post-row" @click="openPost(it.id)">
-						<hg-cover :src="it.cover" :width="88" :height="62" :radius="6"></hg-cover>
-						<view class="post-meta">
-							<text class="post-title">{{it.title}}</text>
-							<text class="post-sub">热度 {{formatHot(it.hot)}}</text>
-						</view>
+			</list-item>
+		</template>
+		<template v-if="!loading && profile != null && tab != 'video'">
+			<list-item v-if="posts.length == 0" class="list-cell">
+				<text class="empty">暂无帖子</text>
+			</list-item>
+			<list-item v-for="it in posts" :key="it.id" class="list-cell">
+				<view class="post-row" @click="openPost(it.id)">
+					<hg-cover :src="it.cover" :width="88" :height="62" :radius="6"></hg-cover>
+					<view class="post-meta">
+						<text class="post-title">{{it.title}}</text>
+						<text class="post-sub">热度 {{formatHot(it.hot)}}</text>
 					</view>
-					<text v-if="posts.length == 0" class="empty">暂无帖子</text>
 				</view>
-			</template>
-		</view>
-	<!-- #ifdef APP -->
-	</scroll-view>
-	<!-- #endif -->
+			</list-item>
+		</template>
+		<list-item class="list-foot"></list-item>
+	</list-view>
 </template>
 
 <script setup lang="uts">
@@ -78,6 +81,14 @@
 	const pages = ref(1)
 	const postsLoaded = ref(false)
 	const avatarLetter = ref('作')
+	const videoRows = computed((): VideoCard[][] => {
+		const rows: VideoCard[][] = []
+		const list = videos.value
+		for (let i = 0; i < list.length; i += 3) {
+			rows.push(list.slice(i, i + 3))
+		}
+		return rows
+	})
 
 	function formatHot(n: number): string {
 		if (n >= 10000) {
@@ -190,7 +201,9 @@
 
 <style>
 	.page { flex: 1; background-color: var(--hg-bg-page); }
-	.page-inner { padding: 14px 10px 24px 10px; }
+	.list-head { padding: 14px 10px 0 10px; }
+	.list-cell { padding-left: 10px; padding-right: 10px; }
+	.list-foot { padding-bottom: 24px; }
 	.state-box { padding-top: 80px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.head { flex-direction: row; align-items: center; padding: 0 4px 12px 4px; }
@@ -214,7 +227,7 @@
 		color: var(--hg-gold); font-weight: bold;
 		border-bottom-width: 2px; border-bottom-color: var(--hg-gold); border-bottom-style: solid;
 	}
-	.grid { flex-direction: row; flex-wrap: wrap; }
+	.grid { flex-direction: row; flex-wrap: nowrap; }
 	.grid-card { width: 33%; align-items: center; margin-bottom: 12px; }
 	.post-row {
 		flex-direction: row; background-color: var(--hg-surface); border-radius: 8px;

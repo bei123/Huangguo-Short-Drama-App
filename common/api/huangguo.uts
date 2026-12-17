@@ -56,9 +56,30 @@ export async function fetchCategoryVideos(route: string, page: number, size: num
 	return parseCardPage(data!)
 }
 
+type RankSnapshot = { at: number, items: RankItem[] }
+const rankSnapshots = new Map<string, RankSnapshot>()
+
+/** 榜单页先展示上次结果；过期快照仍可读，真正请求由 fetchRanks 决定是否重拉 */
+export function peekRanks(type: string): RankItem[] | null {
+	const snapshot = rankSnapshots.get(type)
+	if (snapshot == null || snapshot.items.length == 0) {
+		return null
+	}
+	if (Date.now() - snapshot.at > 6 * 3600000) {
+		return null
+	}
+	return snapshot.items.slice(0)
+}
+
 export async function fetchRanks(type: string): Promise<RankItem[]> {
+	const snapshot = rankSnapshots.get(type)
+	if (snapshot != null && Date.now() - snapshot.at < 60000) return snapshot.items.slice(0)
 	// 官网 /ranks/{type}/ 为 SSR 运营序，与 /api/ranks/{type} 不一致；优先对齐页面
-	return await fetchSiteRanks(type)
+	const result = await fetchSiteRanks(type)
+	if (result.length > 0 && (type == 'hot' || type == 'recommend' || type == 'potential')) {
+		rankSnapshots.set(type, { at: Date.now(), items: result.slice(0) } as RankSnapshot)
+	}
+	return result
 }
 
 export async function fetchHotWords(): Promise<string[]> {
@@ -89,9 +110,9 @@ export async function fetchVideoDetail(id: string): Promise<VideoDetail> {
 	return parseDetail(data!)
 }
 
-export async function fetchPlayback(videoId: string, ep: number): Promise<PlaybackInfo> {
+export async function fetchPlayback(videoId: string, ep: number, active: () => boolean = (): boolean => true): Promise<PlaybackInfo> {
 	const path = '/api/videos/' + encodeURIComponent(videoId) + '/episodes/' + ep + '/playback'
-	const res = await playbackPost(path, '{}')
+	const res = await playbackPost(path, '{}', active)
 	const data = res.getJSON('data')
 	if (data == null) {
 		throw new Error('playback empty')

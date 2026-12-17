@@ -26,8 +26,8 @@ import io.dcloud.uts.setTimeout
  * 切 Tab 后 insets 才就绪，所以要在每次 show / 布局后重算 margin。
  */
 object GlassTabHost {
-    private val TITLES = arrayOf("首页", "发现", "刷", "搜索", "我的")
-    private val ICON_NAMES = arrayOf("hg_tab_home", "hg_tab_cate", "hg_tab_swipe", "hg_tab_search", "hg_tab_mine")
+    private val TITLES = arrayOf("首页", "发现", "推荐", "我的")
+    private val ICON_NAMES = arrayOf("hg_tab_home", "hg_tab_cate", "hg_tab_swipe", "hg_tab_mine")
     /** 深色主题选中色：香槟金 */
     private val TINT_DARK = Color.parseColor("#E8C27A")
     /** 浅色主题选中色：加深金，压在浅底上更清晰 */
@@ -189,7 +189,7 @@ object GlassTabHost {
     private fun ensureAttached(activity: Activity, tint: Int) {
         val existing = tabBar
         if (existing != null) {
-            // Tab 数量变更（如新增「刷」）时强制重建，避免旧 4 栏残留
+            // Tab 数量变更时重建，避免旧按钮残留
             if (attachedTabCount != TITLES.size) {
                 console.log("[hg-lg] tab count changed, rebuild")
                 hideInternal()
@@ -319,14 +319,17 @@ object GlassTabHost {
         val bar = tabBar ?: return
         val act = bar.context as? Activity ?: return
         val idx = index.toInt()
-        act.runOnUiThread {
+		act.runOnUiThread {
             suppressCallback = true
             try {
                 if (bar.selectedIndex != idx) {
                     bar.selectedIndex = idx
                 }
             } finally {
-                suppressCallback = false
+                // 选中回调若是 post 出去的，要等它执行完再放开，避免校正下标又触发一次切页
+                bar.post {
+                    suppressCallback = false
+                }
             }
         }
     }

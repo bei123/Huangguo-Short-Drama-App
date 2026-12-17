@@ -21,6 +21,7 @@
 
 	const props = defineProps({
 		src: { type: String, default: '' },
+		priority: { type: Number, default: 1 },
 		width: { type: Number, default: 110 },
 		height: { type: Number, default: 150 },
 		radius: { type: Number, default: 8 },
@@ -87,7 +88,21 @@
 		})
 	}
 
+	let retryTimer: number = 0
+	function cancelCoverTimers() {
+		clearTimer(retryTimer)
+		clearTimer(fadeTimer)
+		retryTimer = 0
+		fadeTimer = 0
+	}
+
+	onUnmounted(() => {
+		requestToken++
+		cancelCoverTimers()
+	})
+
 	async function loadCover(raw: string, isRetry: boolean) {
+		cancelCoverTimers()
 		const token = ++requestToken
 		if (!isRetry) {
 			retryCount = 0
@@ -111,7 +126,7 @@
 			return
 		}
 		try {
-			const path = await loadDecryptedCover(raw)
+			const path = await loadDecryptedCover(raw, (): boolean => token == requestToken, props.priority)
 			if (token != requestToken) {
 				return
 			}
@@ -136,7 +151,7 @@
 			}
 			if (retryCount < 1) {
 				retryCount++
-				setTimeout(() => {
+				retryTimer = setTimeout(() => {
 					if (token == requestToken) {
 						loadCover(raw, true)
 					}
@@ -166,7 +181,7 @@
 		localSrc.value = ''
 		if (decodeRetry < 1 && raw.length > 0) {
 			decodeRetry++
-			setTimeout(() => {
+			retryTimer = setTimeout(() => {
 				if (token == requestToken) {
 					loadCover(raw, true)
 				}

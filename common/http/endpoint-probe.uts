@@ -574,7 +574,12 @@ async function runProbe(): Promise<string> {
 		bestHost: '',
 		message: '同步官方线路…'
 	} as ProbeProgress)
-	await refreshRemoteEndpoints()
+	// 已有候选线路时先测速，更新名单不阻塞首屏。首次安装仍等待站点名单。
+	if (loadCachedRemoteEndpoints().length > 0) {
+		refreshRemoteEndpoints().catch((_: any) => { })
+	} else {
+		await refreshRemoteEndpoints()
+	}
 
 	const list = collectProbeTargets()
 	const total = list.length
@@ -721,8 +726,8 @@ export function selectFastestEndpoint(): Promise<string> {
  * 否则等首条可用线路（不必等全部测完）。
  */
 export async function ensureEndpointReady(): Promise<string> {
-	if (probeDone || isProbeCacheFresh() || probeEarlyReady) {
-		if (isProbeCacheFresh()) {
+	if (probeDone || probeEarlyReady || isProbeCacheFresh()) {
+		if (!probeDone && !probeEarlyReady) {
 			probeDone = true
 			probeEarlyReady = true
 		}

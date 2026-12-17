@@ -31,12 +31,12 @@
 						<video
 							v-if="pageVisible && playUrl.length > 0"
 							:key="'detailPlayer-' + playerKey"
-							id="detailPlayer"
+							:id="playerId"
 							class="player"
 							:style="playerStyle"
 							:src="playUrl"
 							:initial-time="resumeInitialTime"
-							:autoplay="true"
+							:autoplay="!userPaused"
 							:controls="false"
 							:show-center-play-btn="false"
 							:show-play-btn="false"
@@ -200,18 +200,7 @@
 				</view>
 
 				<view v-if="!customFullscreen" class="body-panel" :style="bodyPanelStyle">
-					<!-- #ifdef APP -->
-					<scroll-view
-						class="body-scroll"
-						direction="vertical"
-						:style="bodyScrollStyle"
-						@scrolltolower="onBodyScrollToLower"
-					>
-					<!-- #endif -->
-					<!-- #ifndef APP -->
-					<view class="body-scroll" :style="bodyScrollStyle">
-					<!-- #endif -->
-
+					<scroll-view v-if="bodyTab != 2" class="body-scroll" direction="vertical" :style="bodyScrollStyle">
 					<template v-if="bodyTab == 0">
 						<view class="info">
 							<text class="meta">评分 {{detail!.score > 0 ? detail!.score.toFixed(1) : '-'}} · {{detail!.isFinished ? '已完结' : '连载中'}} · {{detail!.episodeCount}}集</text>
@@ -283,36 +272,36 @@
 						<view class="bottom-space"></view>
 					</template>
 
-					<template v-else>
-						<view class="cmt-head">
+					</scroll-view>
+					<list-view v-else class="body-scroll" direction="vertical" :style="bodyScrollStyle" @scrolltolower="onBodyScrollToLower">
+						<list-item class="cmt-head">
 							<text class="cmt-head-text">第 {{currentEp}} 集评论</text>
-						</view>
-						<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
+						</list-item>
+						<list-item>
+					<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
 							<text class="cmt-empty-text">加载中…</text>
 						</view>
 						<view v-else-if="comments.length == 0" class="cmt-empty">
 							<text class="cmt-empty-text">本集暂无评论</text>
 						</view>
-						<view v-for="c in comments" :key="c.id" class="cmt-item">
+						</list-item>
+					<list-item v-for="c in comments" :key="c.id">
+						<view class="cmt-item">
 							<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
 							<text class="cmt-text">{{c.text}}</text>
 							<text class="cmt-time">{{c.createdAt}}</text>
 						</view>
-						<view v-if="commentLoadingMore" class="cmt-foot">
+						</list-item>
+					<list-item>
+					<view v-if="commentLoadingMore" class="cmt-foot">
 							<text class="cmt-foot-text">加载更多…</text>
 						</view>
 						<view v-else-if="comments.length > 0 && commentPage >= commentPages" class="cmt-foot">
 							<text class="cmt-foot-text">没有更多了</text>
 						</view>
 						<view class="cmt-scroll-pad"></view>
-					</template>
-
-					<!-- #ifdef APP -->
-					</scroll-view>
-					<!-- #endif -->
-					<!-- #ifndef APP -->
-					</view>
-					<!-- #endif -->
+					</list-item>
+					</list-view>
 
 					<view v-if="bodyTab == 2" class="cmt-input-row" :style="cmtInputPadStyle">
 						<input
@@ -335,6 +324,7 @@
 </template>
 
 <script setup lang="uts">
+	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
 	import { fetchVideoDetail, fetchPlayback } from '../../common/api/huangguo.uts'
 	import {
 		collectVideo, likeVideo, rateVideo, syncHistory, visitVideo,
@@ -347,7 +337,7 @@
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
-	import { loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
+	import { progressOwner, loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
 	import { probeStreamPortrait } from '../../common/playback/orient.uts'
 	import { HG_REFERER } from '../../common/http/config.uts'
 	import { DUR_PANEL, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
@@ -507,15 +497,22 @@
 	const currentEp = ref(1)
 	const playUrl = ref('')
 	const playTip = ref('点击选集开始播放')
-	const expiresAt = ref(0)
 	const playLoading = ref(false)
 	const videoPlaying = ref(false)
 	/** 切集 / 离页时递增，强制重建原生 video */
 	const playerKey = ref(0)
+	const playerId = computed((): string => 'detailPlayer' + playerKey.value.toString())
 	/** 页可见；hide 时卸掉 video，彻底销毁 */
 	const pageVisible = ref(true)
-	/** hide 前是否在播，show 后自动续 */
-	let resumeOnShow = false
+	const playbackTimers = new PlaybackTimers()
+	// 只由用户操作改变，系统暂停和播放器销毁不改变播放意图。
+	const userPaused = ref(false)
+	let owner = progressOwner()
+	let disposed = false
+	let detailRequest = 0
+	let playRequest = 0
+	let recordedRequest = -1
+	let commentRequest = 0
 	const speedBoost = ref(false)
 	const SPEED_FAST = 2.0
 	const SPEED_NORMAL = 1.0
@@ -628,148 +625,10 @@
 		collected.value = u.favoriteVideoIds.indexOf(vid) >= 0
 	}
 
-	async function loadDetail() {
-		loading.value = true
-		errorText.value = ''
-		const vid = videoId.value
-		// 播放地址与详情并行；首屏不再串等 playback / fetchMe
-		const startGuess = preferEp.value > 0 ? Math.floor(preferEp.value) : 1
-		const playPrefetch = fetchPlayback(vid, startGuess).then((info: PlaybackInfo): PlaybackInfo | null => {
-			return info
-		}).catch((e: any): PlaybackInfo | null => {
-			console.log('[detail] playback prefetch fail ' + e)
-			return null
-		})
-		try {
-			const d = await fetchVideoDetail(vid)
-			if (videoId.value != vid) {
-				return
-			}
-			detail.value = d
-			uni.setNavigationBarTitle({ title: d.title })
-			// 详情一到就出壳，播放器区自己转「获取播放地址」
-			loading.value = false
-			visitVideo(vid)
-			syncLocalState()
-			if (isLoggedIn()) {
-				fetchMe().then((_) => {
-					if (videoId.value == vid) {
-						syncLocalState()
-					}
-				}).catch((_) => { })
-			}
-			fetchRelated(vid, 1).then((res) => {
-				if (videoId.value == vid) {
-					related.value = res.items
-				}
-			}).catch((_) => { })
-			if (bodyTab.value == 2) {
-				loadComments(true)
-			}
-			if (d.episodes.length == 0) {
-				playTip.value = '暂无可播剧集'
-				return
-			}
-			// 单集（或极少集）默认看简介+相关，避免选集区大片留白
-			if (d.episodes.length <= 1) {
-				bodyTab.value = 0
-				syncDetailLayout()
-			}
-			let startEp = d.episodes[0].epNum
-			if (preferEp.value > 0) {
-				for (let i = 0; i < d.episodes.length; i++) {
-					if (d.episodes[i].epNum == preferEp.value && !d.episodes[i].locked) {
-						startEp = preferEp.value
-						break
-					}
-				}
-			}
-			await applyPlayback(startEp, startGuess, playPrefetch)
-		} catch (e) {
-			errorText.value = '加载失败，点击重试'
-			console.log('[detail] fail ' + e)
-			loading.value = false
-		}
-	}
-
-	/** 首屏：优先吃并行预取；切集仍走 playEpisode */
-	async function applyPlayback(startEp: number, guessedEp: number, prefetch: Promise<PlaybackInfo | null>) {
-		if (playLoading.value) {
-			return
-		}
-		playLoading.value = true
-		playTip.value = '获取播放地址…'
-		destroyPlayer()
-		currentEp.value = startEp
-		pageVisible.value = true
-		try {
-			let info: PlaybackInfo | null = null
-			if (startEp == guessedEp) {
-				info = await prefetch
-			}
-			if (info == null) {
-				info = await fetchPlayback(videoId.value, startEp)
-			}
-			if (currentEp.value != startEp) {
-				return
-			}
-			if (info == null) {
-				playUrl.value = ''
-				playTip.value = '播放失败'
-				return
-			}
-			prepareResumeTime(startEp)
-			playerKey.value = playerKey.value + 1
-			playUrl.value = info.url
-			expiresAt.value = info.expiresAt
-			playTip.value = ''
-			inferOrientFromStream(info.url)
-			if (isLoggedIn()) {
-				syncHistory(videoId.value, startEp)
-			}
-		} catch (e) {
-			playUrl.value = ''
-			playTip.value = '播放失败'
-			uni.showToast({ title: '播放失败', icon: 'none' })
-		} finally {
-			playLoading.value = false
-		}
-	}
-
-	async function selectEp(ep: number, locked: boolean) {
-		if (locked) {
-			uni.showToast({ title: '该集暂不可播', icon: 'none' })
-			return
-		}
-		await playEpisode(ep, true)
-	}
-
 	function haptic(kind: string) {
 		try {
 			uni.vibrateShort({ type: kind })
 		} catch (_) { }
-	}
-
-	function formatTime(sec: number): string {
-		if (sec <= 0 || sec != sec) {
-			return '00:00'
-		}
-		const s = Math.floor(sec)
-		const m = Math.floor(s / 60)
-		const r = s % 60
-		const mm = m < 10 ? ('0' + m) : ('' + m)
-		const ss = r < 10 ? ('0' + r) : ('' + r)
-		return mm + ':' + ss
-	}
-
-	function clampSeekRatio(r: number): number {
-		if (r < 0) {
-			return 0
-		}
-		if (r > 1) {
-			return 1
-		}
-		return r
 	}
 
 	function syncSeekPreviewUi(r: number) {
@@ -854,15 +713,14 @@
 			return
 		}
 		lastProgressSaveMs = now
-		savePlayProgress(vid, ep, t, d)
+		savePlayProgress(owner, vid, ep, t, d)
 	}
 
 	function prepareResumeTime(ep: number) {
-		const saved = loadPlayProgress(videoId.value, ep)
+		owner = progressOwner()
+		const saved = loadPlayProgress(owner, videoId.value, ep)
 		resumeInitialTime.value = saved > 0 ? saved : 0
-		if (saved > 0) {
-			playCurrent.value = saved
-		}
+		playCurrent.value = resumeInitialTime.value
 	}
 
 	function clearControlsHideTimer() {
@@ -919,7 +777,7 @@
 		const r = ratioFromPageX(touchPageX(e))
 		syncSeekPreviewUi(r)
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.pause()
 		} catch (_) { }
 		haptic('light')
@@ -944,7 +802,7 @@
 		playCurrent.value = t
 		pendingSeekT = -1
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.seek(t)
 			if (wasPlayingBeforeSeek) {
 				ctx.play()
@@ -959,8 +817,14 @@
 		bumpControls(true)
 	}
 
+	// 原生 video 卸载后仍可能送达上一集的事件。
+	function acceptsPlayerEvent(e: UniEvent): boolean {
+		const id = e.currentTarget?.id ?? ''
+		return pageVisible.value && playUrl.value.length > 0 && (id.length == 0 || id == playerId.value)
+	}
+
 	function onTimeUpdate(e: UniVideoTimeUpdateEvent) {
-		if (seeking.value) {
+		if (!acceptsPlayerEvent(e) || seeking.value) {
 			return
 		}
 		try {
@@ -972,9 +836,11 @@
 		} catch (_) { }
 	}
 
-	function onVideoEnded() {
+	function onVideoEnded(e: UniEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
+		userPaused.value = true
 		videoPlaying.value = false
-		clearPlayProgress(videoId.value, currentEp.value)
+		clearPlayProgress(owner, videoId.value, currentEp.value)
 		playCurrent.value = 0
 		resumeInitialTime.value = 0
 	}
@@ -998,7 +864,7 @@
 			applyFullscreenBox()
 			applyFullscreenChrome(true)
 			const layoutEpoch = epoch
-			setTimeout(() => {
+			playbackTimers.after(() => {
 				if (layoutEpoch != videoOrientEpoch) {
 					return
 				}
@@ -1009,6 +875,7 @@
 
 	/** 元数据到了再判定竖/横屏，已在全屏则立刻重排 */
 	function onVideoMeta(e: UniVideoLoadedMetadataEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
 		const epoch = videoOrientEpoch
 		let w = 0
 		let h = 0
@@ -1079,7 +946,7 @@
 
 	function setPlaybackRate(rate: number) {
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.playbackRate(rate)
 		} catch (e) {
 			console.log('[detail] rate ' + e)
@@ -1129,9 +996,10 @@
 		}
 		// 旋转后偶发暂停：若进全屏前在播，轻轻拉起，不 seek、不 remount
 		if (videoPlaying.value) {
-			setTimeout(() => {
+			playbackTimers.after(() => {
+				if (!pageVisible.value || userPaused.value) { return }
 				try {
-					const ctx = uni.createVideoContext('detailPlayer')
+					const ctx = uni.createVideoContext(playerId.value)
 					ctx.play()
 				} catch (_) { }
 			}, 80)
@@ -1147,10 +1015,10 @@
 		bumpControls(true)
 		applyFullscreenBox()
 		applyFullscreenChrome(true)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			relayoutAfterOrient()
 		}, 280)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			relayoutAfterOrient()
 		}, 700)
 	}
@@ -1167,10 +1035,10 @@
 		bumpControls(true)
 		playerStyle.value = 'width:100%;height:' + playerH.value + 'px;'
 		applyFullscreenChrome(false)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			relayoutAfterOrient()
 		}, 220)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			relayoutAfterOrient()
 		}, 480)
 	}
@@ -1188,11 +1056,13 @@
 			return
 		}
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			if (videoPlaying.value) {
+				userPaused.value = true
 				ctx.pause()
 				videoPlaying.value = false
 			} else {
+				userPaused.value = false
 				ctx.play()
 				videoPlaying.value = true
 			}
@@ -1202,7 +1072,8 @@
 	}
 
 	/** 若仍误进原生全屏，立刻退出并切到应用内全屏 */
-	function onNativeFullscreenChange(e: any) {
+	function onNativeFullscreenChange(e: UniEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
 		let entering = false
 		try {
 			const raw = JSON.stringify(e)
@@ -1214,7 +1085,7 @@
 			return
 		}
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.exitFullScreen()
 		} catch (_) { }
 		if (!customFullscreen.value) {
@@ -1225,12 +1096,12 @@
 	/** play() 常把倍率打回 1，需延后补设 */
 	function applyBoostRate() {
 		setPlaybackRate(SPEED_FAST)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			if (speedBoost.value) {
 				setPlaybackRate(SPEED_FAST)
 			}
 		}, 50)
-		setTimeout(() => {
+		playbackTimers.after(() => {
 			if (speedBoost.value) {
 				setPlaybackRate(SPEED_FAST)
 			}
@@ -1258,12 +1129,13 @@
 			return
 		}
 		speedLongPressFired = true
+		userPaused.value = false
 		speedBoost.value = true
 		clearControlsHideTimer()
 		controlsVisible.value = false
 		haptic('medium')
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.play()
 			videoPlaying.value = true
 		} catch (e) {
@@ -1328,6 +1200,7 @@
 
 	/** 停声并卸掉 video 节点（原生播放器随节点销毁） */
 	function destroyPlayer() {
+		playbackTimers.clear()
 		clearSpeedHoldTimer()
 		clearControlsHideTimer()
 		speedGestureActive = false
@@ -1342,7 +1215,7 @@
 		videoIsPortrait.value = false
 		videoOrientFromMeta = false
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.pause()
 		} catch (_) { }
 		if (playUrl.value.length > 0) {
@@ -1353,54 +1226,9 @@
 		playerKey.value = playerKey.value + 1
 	}
 
-	async function playEpisode(ep: number, forceRefresh: boolean) {
-		if (playLoading.value) {
-			return
-		}
-		const needRefresh = forceRefresh || playUrl.value.length == 0 || (expiresAt.value > 0 && Date.now() > expiresAt.value - 60000)
-		if (!needRefresh && ep == currentEp.value && playUrl.value.length > 0) {
-			return
-		}
-		playLoading.value = true
-		playTip.value = '获取播放地址…'
-		// 先销毁上一集播放器，再拉新地址挂载
-		destroyPlayer()
-		currentEp.value = ep
-		pageVisible.value = true
-		try {
-			const info = await fetchPlayback(videoId.value, ep)
-			if (currentEp.value != ep) {
-				return
-			}
-			prepareResumeTime(ep)
-			playerKey.value = playerKey.value + 1
-			playUrl.value = info.url
-			expiresAt.value = info.expiresAt
-			playTip.value = ''
-			inferOrientFromStream(info.url)
-			if (isLoggedIn()) {
-				syncHistory(videoId.value, ep)
-			}
-			// 切集后评论跟着换；不在评论 Tab 时只清缓存
-			if (bodyTab.value == 2) {
-				loadComments(true)
-			} else if (commentsEp.value != ep) {
-				comments.value = [] as CommentItem[]
-				commentTotal.value = 0
-				commentPage.value = 1
-				commentPages.value = 1
-				commentsEp.value = 0
-			}
-		} catch (e) {
-			playUrl.value = ''
-			playTip.value = '播放失败'
-			uni.showToast({ title: '播放失败', icon: 'none' })
-		} finally {
-			playLoading.value = false
-		}
-	}
-
-	function onPlayError() {
+	// 首屏与手动切集复用同一条播放流程。连续 A→B→A 也只接受最后一次请求。
+	function onPlayError(e: UniEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
 		destroyPlayer()
 		playTip.value = '播放出错，点击选集重试'
 	}
@@ -1542,6 +1370,8 @@
 			return
 		}
 		if (reset) {
+			commentRequest++
+			commentLoadingMore.value = false
 			commentLoading.value = true
 			comments.value = [] as CommentItem[]
 			commentTotal.value = 0
@@ -1554,11 +1384,12 @@
 			}
 			commentLoadingMore.value = true
 		}
+		const request = commentRequest
 		const nextPage = reset ? 1 : (commentPage.value + 1)
 		try {
 			const res = await fetchComments(vid, nextPage, COMMENT_PAGE_SIZE, ep)
 			// 请求期间切集 / 关评论区则丢弃
-			if (videoId.value != vid || currentEp.value != ep) {
+			if (request != commentRequest || videoId.value != vid || currentEp.value != ep) {
 				return
 			}
 			if (reset) {
@@ -1574,13 +1405,16 @@
 				commentPages.value = commentPage.value + 1
 			}
 		} catch (e) {
+			if (request != commentRequest) { return }
 			console.log('[detail] comments ' + e)
 			if (reset) {
 				uni.showToast({ title: '评论加载失败', icon: 'none' })
 			}
 		} finally {
-			commentLoading.value = false
-			commentLoadingMore.value = false
+			if (request == commentRequest) {
+				commentLoading.value = false
+				commentLoadingMore.value = false
+			}
 		}
 	}
 
@@ -1597,7 +1431,9 @@
 		}
 		const ep = currentEp.value > 0 ? currentEp.value : 1
 		try {
+			const request = playRequest
 			await postComment(videoId.value, t, ep)
+			if (request != playRequest) { return }
 			commentText.value = ''
 			// 新评 status:0 待审，公开展示列表里不会立刻出现
 			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
@@ -1624,8 +1460,17 @@
 		})
 	}
 
-	function onVideoPlay() {
+	function onVideoPlay(e: UniEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
+		if (userPaused.value) {
+			try { uni.createVideoContext(playerId.value).pause() } catch (_) { }
+			return
+		}
 		videoPlaying.value = true
+		if (recordedRequest != playRequest && isLoggedIn()) {
+			recordedRequest = playRequest
+			syncHistory(videoId.value, currentEp.value)
+		}
 		// 起播可能重置倍率，倍速中再钉一次
 		if (speedBoost.value) {
 			applyBoostRate()
@@ -1633,7 +1478,8 @@
 		scheduleControlsHide()
 	}
 
-	function onVideoPause() {
+	function onVideoPause(e: UniEvent) {
+		if (!acceptsPlayerEvent(e)) { return }
 		if (speedBoost.value) {
 			return
 		}
@@ -1643,13 +1489,131 @@
 	}
 
 	function tapCenterPlay() {
+		userPaused.value = false
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
+			const ctx = uni.createVideoContext(playerId.value)
 			ctx.play()
 			videoPlaying.value = true
 		} catch (e) {
 			console.log('[detail] createVideoContext play fail ' + e)
 		}
+	}
+
+	async function playEpisode(ep: number, prefetch: Promise<PlaybackInfo | null> | null) {
+		const request = ++playRequest
+		playLoading.value = true
+		playTip.value = '获取播放地址…'
+		destroyPlayer()
+		currentEp.value = ep
+		userPaused.value = false
+		if (bodyTab.value == 2) {
+			loadComments(true)
+		} else if (commentsEp.value != ep) {
+			commentRequest++
+			commentLoading.value = false
+			commentLoadingMore.value = false
+			comments.value = [] as CommentItem[]
+			commentTotal.value = 0
+			commentPage.value = 1
+			commentPages.value = 1
+			commentsEp.value = 0
+		}
+		try {
+			let info: PlaybackInfo | null = null
+			if (prefetch != null) {
+				info = await prefetch
+				if (request != playRequest) { return }
+			}
+			if (info == null) {
+				info = await fetchPlayback(videoId.value, ep)
+			}
+			if (request != playRequest || info == null) { return }
+			prepareResumeTime(ep)
+			playUrl.value = info.url
+			playTip.value = ''
+			inferOrientFromStream(info.url)
+		} catch (e) {
+			if (request != playRequest) { return }
+			playTip.value = '播放失败'
+			if (pageVisible.value) {
+				uni.showToast({ title: '播放失败', icon: 'none' })
+			}
+		} finally {
+			if (request == playRequest) {
+				playLoading.value = false
+			}
+		}
+	}
+
+	async function loadDetail() {
+		const request = ++detailRequest
+		loading.value = true
+		errorText.value = ''
+		const vid = videoId.value
+		// 播放地址与详情并行；首屏不再串等 playback / fetchMe
+		const startGuess = preferEp.value > 0 ? Math.floor(preferEp.value) : 1
+		const playPrefetch = fetchPlayback(vid, startGuess).then((info: PlaybackInfo): PlaybackInfo | null => {
+			return info
+		}).catch((e: any): PlaybackInfo | null => {
+			console.log('[detail] playback prefetch fail ' + e)
+			return null
+		})
+		try {
+			const d = await fetchVideoDetail(vid)
+			if (disposed || request != detailRequest || videoId.value != vid) {
+				return
+			}
+			detail.value = d
+			uni.setNavigationBarTitle({ title: d.title })
+			// 详情一到就出壳，播放器区自己转「获取播放地址」
+			loading.value = false
+			visitVideo(vid)
+			syncLocalState()
+			if (isLoggedIn()) {
+				fetchMe().then((_) => {
+					if (!disposed && request == detailRequest && videoId.value == vid) {
+						syncLocalState()
+					}
+				}).catch((_) => { })
+			}
+			fetchRelated(vid, 1).then((res) => {
+				if (!disposed && request == detailRequest && videoId.value == vid) {
+					related.value = res.items
+				}
+			}).catch((_) => { })
+			if (d.episodes.length == 0) {
+				playTip.value = '暂无可播剧集'
+				return
+			}
+			// 单集（或极少集）默认看简介+相关，避免选集区大片留白
+			if (d.episodes.length <= 1) {
+				bodyTab.value = 0
+				syncDetailLayout()
+			}
+			let startEp = d.episodes[0].epNum
+			if (preferEp.value > 0) {
+				for (let i = 0; i < d.episodes.length; i++) {
+					if (d.episodes[i].epNum == preferEp.value && !d.episodes[i].locked) {
+						startEp = preferEp.value
+						break
+					}
+				}
+			}
+			await playEpisode(startEp, startEp == startGuess ? playPrefetch : null)
+		} catch (e) {
+			if (disposed || request != detailRequest) { return }
+			errorText.value = '加载失败，点击重试'
+			console.log('[detail] fail ' + e)
+			loading.value = false
+		}
+	}
+
+	async function selectEp(ep: number, locked: boolean) {
+		if (locked) {
+			uni.showToast({ title: '该集暂不可播', icon: 'none' })
+			return
+		}
+		await playEpisode(ep, null)
 	}
 
 	onLoad((options) => {
@@ -1675,37 +1639,44 @@
 		try {
 			uninstallLiquidTabBar()
 		} catch (_) { }
-		// 从二级页返回：按本地进度续播
-		if (resumeOnShow && playUrl.value.length > 0) {
-			prepareResumeTime(currentEp.value)
-			playerKey.value = playerKey.value + 1
+		if (playUrl.value.length > 0) {
+			// 页内返回保留不足 5 秒的进度；账号变更时只读新账号。
+			if (owner != progressOwner()) {
+				resetProgress()
+				prepareResumeTime(currentEp.value)
+			} else {
+				resumeInitialTime.value = playCurrent.value
+			}
+			playerKey.value++
 		}
-		resumeOnShow = false
 	})
 
 	onHide(() => {
+		pageVisible.value = false
 		exitCustomFullscreen()
 		endSpeedBoost()
+		clearSpeedHoldTimer()
+		clearControlsHideTimer()
+		clearLiveSeekTimer()
+		playbackTimers.clear()
+		speedGestureActive = false
+		seeking.value = false
 		persistProgress(true)
-		resumeOnShow = playUrl.value.length > 0
-		// 卸掉 video，避免栈里叠多个详情时旧播放器继续占资源/出声
 		try {
-			const ctx = uni.createVideoContext('detailPlayer')
-			ctx.pause()
+			uni.createVideoContext(playerId.value).pause()
 		} catch (_) { }
-		pageVisible.value = false
 		videoPlaying.value = false
+		controlsVisible.value = true
 	})
 
 	onUnload(() => {
-		clearControlsHideTimer()
-		exitCustomFullscreen()
-		endSpeedBoost()
-		persistProgress(true)
-		resumeOnShow = false
+		disposed = true
+		playRequest++
+		commentRequest++
 		pageVisible.value = false
+		clearTimer(rateAnimTimer)
+		exitCustomFullscreen()
 		destroyPlayer()
-		expiresAt.value = 0
 	})
 
 	onBackPress((): boolean => {

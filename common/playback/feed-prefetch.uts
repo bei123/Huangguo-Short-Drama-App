@@ -7,6 +7,7 @@ const PREFETCH_TTL_MS = 90 * 1000
 
 let cached: PageResult<VideoCard> | null = null
 let cachedAt = 0
+let consumed = false
 let inflight: Promise<PageResult<VideoCard>> | null = null
 
 function emptyPage(): PageResult<VideoCard> {
@@ -21,7 +22,7 @@ async function runWarm(): Promise<PageResult<VideoCard>> {
 	try {
 		await ensureEndpointReady()
 		const res = await fetchFeedRecommend(1)
-		if (res.items.length > 0 || res.pages > 0) {
+		if (res.items.length > 0) {
 			cached = res
 			cachedAt = Date.now()
 		}
@@ -36,7 +37,7 @@ async function runWarm(): Promise<PageResult<VideoCard>> {
  * App 启动后调用；等线路就绪再拉第 1 页，失败静默忽略。
  */
 export function warmFeedRecommend(): void {
-	if (isFresh() || inflight != null) {
+	if (consumed || isFresh() || inflight != null) {
 		return
 	}
 	const p = runWarm()
@@ -57,6 +58,7 @@ export function warmFeedRecommend(): void {
  * 若预取仍在飞，等它完成再决定。
  */
 export async function takeFeedRecommendPrefetch(): Promise<PageResult<VideoCard> | null> {
+	consumed = true
 	if (isFresh()) {
 		const hit = cached
 		cached = null
@@ -68,7 +70,7 @@ export async function takeFeedRecommendPrefetch(): Promise<PageResult<VideoCard>
 	}
 	try {
 		const res = await inflight
-		if (res.items.length > 0 || res.pages > 0) {
+		if (res.items.length > 0) {
 			cached = null
 			cachedAt = 0
 			return res

@@ -3,7 +3,7 @@ import { HistoryItem, PostHistoryItem, CollectItem, CommentItem, FollowUser, Mes
 import { PageResult, VideoCard } from '../models/video.uts'
 import { resolveCoverUrl } from '../http/config.uts'
 import { parseCardPage } from './parse.uts'
-import { isLoggedIn } from '../auth/session.uts'
+import { getSessionRevision, isLoggedIn } from '../auth/session.uts'
 
 function isAuthError(e: any): boolean {
 	const msg = ('' + e).toLowerCase()
@@ -38,9 +38,16 @@ function parsePagination(data: UTSJSONObject, page: number, count: number): Page
 	} as PageMeta
 }
 
+let collectionCache: PageResult<CollectItem> | null = null
+let collectionAt = 0
+let collectionOwner = -1
+let collectionVersion = 0
+
 export async function collectVideo(id: string, ep: number, on: boolean): Promise<boolean> {
 	const path = '/api/videos/' + encodeURIComponent(id) + '/collect?ep=' + ep
 	const res = on ? await userPost(path, '{}') : await userDelete(path)
+	collectionVersion++
+	collectionCache = null
 	const data = res.getJSON('data')
 	if (data == null) {
 		return on
@@ -78,10 +85,19 @@ export async function rateVideo(id: string, score: number): Promise<number> {
 	return readNum(data!, 'my', s)
 }
 
+let historyVersion = 0
+let historyPage1At: number = 0
+
+function invalidateHistoryPage() {
+	historyVersion++
+	historyPage1At = 0
+}
+
 export async function syncHistory(videoId: string, ep: number): Promise<void> {
 	if (!isLoggedIn()) {
 		return
 	}
+	const revision = getSessionRevision()
 	const vid = Math.floor(parseFloat(videoId))
 	const epNum = Math.floor(ep as number)
 	if (vid <= 0 || epNum <= 0) {
@@ -92,13 +108,15 @@ export async function syncHistory(videoId: string, ep: number): Promise<void> {
 	const syncBody = '{"items":[{"video_id":' + vid + ',"ep":' + epNum + '}]}'
 	try {
 		await userPost('/api/users/me/history', singleBody)
+		invalidateHistoryPage()
 	} catch (e1) {
 		// token 失效已在 client 清会话，勿再打需登录接口
-		if (isAuthError(e1) || !isLoggedIn()) {
+		if (revision != getSessionRevision() || isAuthError(e1) || !isLoggedIn()) {
 			return
 		}
 		try {
 			await userPost('/api/users/me/history/sync', syncBody)
+			invalidateHistoryPage()
 		} catch (e2) {
 			if (!isAuthError(e2)) {
 				console.log('[history] sync fail ' + e2)
@@ -115,21 +133,22 @@ export async function visitVideo(id: string): Promise<void> {
 
 /** 首屏缓存：再次进入历史页可先秒开 */
 let historyPage1Cache: PageResult<HistoryItem> | null = null
-let historyPage1At: number = 0
+let historyOwner = -1
 const HISTORY_CACHE_TTL_MS: number = 3 * 60 * 1000
 let historyPrefetching: boolean = false
 
-export function peekMyHistoryCache(): PageResult<HistoryItem> | null {
-	if (historyPage1Cache == null) {
+export function peekMyHistoryCache(allowStale: boolean = false): PageResult<HistoryItem> | null {
+	if (historyPage1Cache == null || historyOwner != getSessionRevision() || !isLoggedIn()) {
 		return null
 	}
-	if ((Date.now() - historyPage1At) > HISTORY_CACHE_TTL_MS) {
+	if (!allowStale && (Date.now() - historyPage1At) > HISTORY_CACHE_TTL_MS) {
 		return null
 	}
 	return historyPage1Cache
 }
 
 function rememberHistoryPage1(res: PageResult<HistoryItem>) {
+	historyOwner = getSessionRevision()
 	historyPage1Cache = {
 		items: res.items.slice(0),
 		page: res.page,
@@ -157,6 +176,8 @@ export function prefetchMyHistory(): void {
 }
 
 export async function fetchMyHistory(page: number): Promise<PageResult<HistoryItem>> {
+	const revision = getSessionRevision()
+	const version = historyVersion
 	// 首屏 20 条够用；过大响应体经 edge 加解密更慢
 	const res = await userGet('/api/users/me/history?page=' + page + '&size=20')
 	const data = res.getJSON('data')
@@ -184,7 +205,7 @@ export async function fetchMyHistory(page: number): Promise<PageResult<HistoryIt
 	}
 	const meta = parsePagination(data!, page, items.length)
 	const out = { items: items, page: meta.page, pages: meta.pages, total: meta.total } as PageResult<HistoryItem>
-	if (page == 1) {
+	if (page == 1 && revision == getSessionRevision() && version == historyVersion) {
 		rememberHistoryPage1(out)
 	}
 	return out
@@ -315,6 +336,10 @@ export async function fetchPostHistoryHtml(): Promise<PostHistoryItem[]> {
 }
 
 export async function fetchMyCollects(page: number): Promise<PageResult<CollectItem>> {
+	const owner = getSessionRevision()
+	const version = collectionVersion
+	const cached = collectionCache
+	if (page == 1 && cached != null && owner == collectionOwner && isLoggedIn() && Date.now() - collectionAt < 45000) return cached
 	const res = await userGet('/api/users/me/collects?page=' + page + '&size=30')
 	const data = res.getJSON('data')
 	const items: CollectItem[] = []
@@ -337,7 +362,13 @@ export async function fetchMyCollects(page: number): Promise<PageResult<CollectI
 		}
 	}
 	const meta = parsePagination(data!, page, items.length)
-	return { items: items, page: meta.page, pages: meta.pages, total: meta.total } as PageResult<CollectItem>
+	const result: PageResult<CollectItem> = { items: items, page: meta.page, pages: meta.pages, total: meta.total }
+	if (page == 1 && owner == getSessionRevision() && version == collectionVersion && isLoggedIn()) {
+		collectionOwner = owner
+		collectionCache = result
+		collectionAt = Date.now()
+	}
+	return result
 }
 
 export async function fetchMyLikes(page: number): Promise<PageResult<VideoCard>> {

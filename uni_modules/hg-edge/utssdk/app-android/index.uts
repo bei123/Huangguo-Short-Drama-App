@@ -408,8 +408,18 @@ export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
 		if (dest.indexOf('file://') == 0) {
 			dest = dest.substring(7)
 		}
+		let srcAbs = ''
+		let destAbs = ''
+		try {
+			srcAbs = UTSAndroid.convert2AbsFullPath(src)
+		} catch (_) { }
+		try {
+			destAbs = UTSAndroid.convert2AbsFullPath(dest)
+		} catch (_) { }
 		const srcFinal = src
 		const destFinal = dest
+		const srcNative = srcAbs
+		const destNative = destAbs
 		UTSAndroid.getDispatcher('io').async((_io) => {
 			let path = ''
 			let err = ''
@@ -418,19 +428,29 @@ export const decryptCoverFileAsync: DecryptCoverFileAsync = function (
 			} catch (e) {
 				err = '' + e
 			}
+			// uni 路径 Java 直接读不到时，再试一次转换成绝对路径的结果
+			if (path.length == 0 && err.indexOf('temp missing') >= 0 && srcNative.length > 0 && srcNative != srcFinal) {
+				try {
+					const destUse = destNative.length > 0 ? destNative : destFinal
+					path = DxCrypto.decryptCoverFile(srcNative, destUse, fileKey)
+					err = ''
+				} catch (e2) {
+					err = '' + e2
+				}
+			}
 			const out = path
 			const fail = err
 			UTSAndroid.getDispatcher('main').async((_main) => {
 				if (out.length > 0) {
 					resolve(out)
-				} else {
-					// 统一文案，便于 image.uts 识别后走 arraybuffer 下载
-					if (fail.indexOf('temp missing') >= 0) {
-						reject(new Error('cover temp missing'))
-					} else {
-						reject(new Error(fail.length > 0 ? fail : 'decrypt cover fail'))
-					}
+					return
 				}
+				// 文件还在 uni 沙盒里时不 reject，否则控制台会报未捕获的 cover temp missing
+				if (fail.indexOf('temp missing') >= 0 || fail.indexOf('cover empty') >= 0) {
+					resolve('')
+					return
+				}
+				reject(new Error(fail.length > 0 ? fail : 'decrypt cover fail'))
 			}, null)
 		}, null)
 	})

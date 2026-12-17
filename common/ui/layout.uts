@@ -37,6 +37,20 @@ export function refreshLayout(): number {
 			}
 		}
 	} catch (_) { }
+	// 挖孔、刘海有时比状态栏更低，顶部安全区取较大值。
+	// #ifdef APP-ANDROID
+	try {
+		const areas = win.cutoutArea
+		if (areas != null) {
+			for (let i = 0; i < areas.length; i++) {
+				const bottom = areas[i].bottom
+				if (bottom > cachedSafeTop && bottom <= 160) {
+					cachedSafeTop = bottom
+				}
+			}
+		}
+	} catch (_) { }
+	// #endif
 	if (USE_NATIVE_GLASS) {
 		cachedTabGap = GLASS_TAB_H + GLASS_TAB_MARGIN + cachedSafeBot
 		if (cachedTabGap < 80) {

@@ -10,26 +10,28 @@
 				@click="switchCat(c.route)"
 			>{{c.name}}</text>
 		</scroll-view>
-		<!-- #ifdef APP -->
-		<scroll-view class="body" direction="vertical" @scrolltolower="loadMore">
-		<!-- #endif -->
-			<view class="body-inner">
-				<view v-if="loading && items.length == 0" class="state-box">
+		<list-view class="body" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
+			<list-item v-if="loading && items.length == 0" class="list-head">
+				<view class="state-box">
 					<text class="state-text">加载中…</text>
 				</view>
-				<hg-empty v-if="!loading && items.length == 0" mark="讯" title="暂无图文"></hg-empty>
-				<view v-for="it in items" :key="it.id" class="card" hover-class="card-hover" @click="openPost(it.id)">
+			</list-item>
+			<list-item v-else-if="items.length == 0" class="list-head">
+				<hg-empty mark="讯" title="暂无图文"></hg-empty>
+			</list-item>
+			<list-item v-for="it in items" :key="it.id" class="list-cell">
+				<view class="card" hover-class="card-hover" @click="openPost(it.id)">
 					<hg-cover :src="it.cover" :width="100" :height="70" :radius="8"></hg-cover>
 					<view class="meta">
 						<text class="title" max-lines="2">{{it.title}}</text>
 						<text class="sub">热度 {{formatHot(it.hot)}} · {{it.createdAt}}</text>
 					</view>
 				</view>
+			</list-item>
+			<list-item class="list-foot">
 				<text v-if="loadingMore" class="footer">加载更多…</text>
-			</view>
-		<!-- #ifdef APP -->
-		</scroll-view>
-		<!-- #endif -->
+			</list-item>
+		</list-view>
 	</view>
 </template>
 
@@ -116,7 +118,9 @@
 	}
 	.tab-on { color: var(--hg-gold); font-weight: bold; }
 	.body { flex: 1; }
-	.body-inner { padding: 8px 16px 24px 16px; }
+	.list-head { padding: 8px 16px 0 16px; }
+	.list-cell { padding-left: 16px; padding-right: 16px; }
+	.list-foot { padding-bottom: 24px; }
 	.state-box { padding-top: 60px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; }
 	.card {

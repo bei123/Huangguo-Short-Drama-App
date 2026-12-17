@@ -18,6 +18,13 @@ export type HgUser = {
 	followUserIds: number[]
 }
 
+// 账号切换时让内存中的用户数据失效，无需在缓存中保留令牌。
+let sessionRevision = 0
+
+export function getSessionRevision(): number {
+	return sessionRevision
+}
+
 let cachedToken: string | null = null
 let cachedUser: HgUser | null = null
 
@@ -51,6 +58,7 @@ export function getUser(): HgUser | null {
 }
 
 export function saveSession(token: string, user: HgUser): void {
+	sessionRevision++
 	cachedToken = token
 	cachedUser = user
 	uni.setStorageSync(TOKEN_KEY, token)
@@ -63,6 +71,7 @@ export function updateUser(user: HgUser): void {
 }
 
 export function clearSession(): void {
+	sessionRevision++
 	cachedToken = ''
 	cachedUser = null
 	uni.removeStorageSync(TOKEN_KEY)
