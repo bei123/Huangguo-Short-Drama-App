@@ -1,0 +1,41 @@
+// #ifdef APP-ANDROID
+import { getSecureValue as nativeGet, setSecureValue as nativeSet, removeSecureValue as nativeRemove } from '@/uni_modules/hg-edge'
+// #endif
+
+/** 读敏感值：Android 走 Keystore 加密存储，其它端走本地存储 */
+export function getSecureValue(key: string): string {
+	// #ifdef APP-ANDROID
+	try {
+		return nativeGet(key)
+	} catch (_) {
+		return ''
+	}
+	// #endif
+	// #ifndef APP-ANDROID
+	const raw = uni.getStorageSync(key) as string | null
+	return raw != null ? (raw as string) : ''
+	// #endif
+}
+
+/** 写敏感值：Android 写入加密存储，并清掉旧的明文键 */
+export function setSecureValue(key: string, value: string): void {
+	// #ifdef APP-ANDROID
+	nativeSet(key, value)
+	uni.removeStorageSync(key)
+	return
+	// #endif
+	if (value.length == 0) {
+		uni.removeStorageSync(key)
+		return
+	}
+	uni.setStorageSync(key, value)
+}
+
+export function removeSecureValue(key: string): void {
+	// #ifdef APP-ANDROID
+	try {
+		nativeRemove(key)
+	} catch (_) { }
+	// #endif
+	uni.removeStorageSync(key)
+}

@@ -144,8 +144,7 @@
 				tab.value = 'post'
 				await loadPosts(1)
 			}
-		} catch (e) {
-			console.log('[author] ' + e)
+		} catch (_) {
 		} finally {
 			loading.value = false
 		}

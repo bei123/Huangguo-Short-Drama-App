@@ -29,7 +29,6 @@ export function probeStreamPortrait(url: string): Promise<boolean | null> {
 					const code = res.statusCode
 					const text = res.data != null ? ('' + res.data) : ''
 					if (code != null && (code as number) >= 400) {
-						console.log('[orient] m3u8 http ' + code)
 						resolve(null)
 						return
 					}
@@ -51,8 +50,7 @@ export function probeStreamPortrait(url: string): Promise<boolean | null> {
 					resolve(null)
 				}
 			},
-			fail: (err) => {
-				console.log('[orient] m3u8 fail ' + err)
+			fail: (_err) => {
 				resolve(null)
 			}
 		})

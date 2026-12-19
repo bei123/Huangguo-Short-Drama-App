@@ -9,7 +9,7 @@
 			</view>
 			<view class="search-box">
 				<input
-					class="search-input"
+					class="search-input" aria-label="搜索短剧、演员或标签"
 					type="text"
 					:value="keyword"
 					placeholder="搜索短剧 / 演员 / 标签"
@@ -272,10 +272,9 @@
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
-		} catch (e) {
+		} catch (_) {
 			if (version != searchVersion) return
 			errorText.value = '搜索失败，请稍后再试'
-			console.log('[search] fail ' + e)
 		} finally {
 			if (version == searchVersion) loading.value = false
 		}
@@ -298,8 +297,7 @@
 			items.value = merged
 			page.value = res.page
 			pages.value = res.pages
-		} catch (e) {
-			console.log('[search] more fail ' + e)
+		} catch (_) {
 		} finally {
 			if (version == searchVersion) loadingMore.value = false
 		}
@@ -310,7 +308,6 @@
 		fetchHotWords().then((list) => {
 			hotWords.value = list
 		}).catch((e) => {
-			console.log('[search] hot fail ' + e)
 		})
 		fetchHotTags().then((list) => {
 			hotTags.value = list

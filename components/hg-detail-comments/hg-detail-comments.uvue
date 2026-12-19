@@ -1,0 +1,296 @@
+<template>
+	<view class="pane">
+		<list-view class="cmt-scroll" direction="vertical" :style="scrollStyle" @scrolltolower="loadMore">
+			<list-item class="cmt-head">
+				<text class="cmt-head-text">第 {{ep}} 集评论</text>
+			</list-item>
+			<list-item>
+				<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
+					<text class="cmt-empty-text">加载中…</text>
+				</view>
+				<view v-else-if="comments.length == 0" class="cmt-empty">
+					<text class="cmt-empty-text">本集暂无评论</text>
+				</view>
+			</list-item>
+			<list-item v-for="c in comments" :key="c.id">
+				<view class="cmt-item">
+					<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
+					<text class="cmt-text">{{c.text}}</text>
+					<text class="cmt-time">{{c.createdAt}}</text>
+				</view>
+			</list-item>
+			<list-item>
+				<view v-if="commentLoadingMore" class="cmt-foot">
+					<text class="cmt-foot-text">加载更多…</text>
+				</view>
+				<view v-else-if="comments.length > 0 && commentPage >= commentPages" class="cmt-foot">
+					<text class="cmt-foot-text">没有更多了</text>
+				</view>
+				<view class="cmt-scroll-pad"></view>
+			</list-item>
+		</list-view>
+		<view class="cmt-input-row" :style="inputPadStyle">
+			<input
+				class="cmt-input"
+				type="text"
+				:value="commentText"
+				placeholder="说点什么…"
+				placeholder-style="color:var(--hg-text-4)"
+				confirm-type="send"
+				aria-label="评论内容"
+				@input="onCommentInput"
+				@confirm="sendComment"
+			/>
+			<view class="cmt-send" hover-class="cmt-send-press" @click="sendComment">
+				<text class="cmt-send-text">发送</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { fetchComments, postComment } from '../../common/api/interact.uts'
+	import { CommentItem } from '../../common/models/extra.uts'
+	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { getSafeBottom } from '../../common/ui/layout.uts'
+
+	const props = defineProps({
+		videoId: { type: String, default: '' },
+		ep: { type: Number, default: 1 },
+		active: { type: Boolean, default: false },
+		reloadTick: { type: Number, default: 0 },
+		scrollStyle: { type: String, default: '' }
+	})
+
+	const emit = defineEmits(['total'])
+
+	const COMMENT_PAGE_SIZE = 20
+	const commentText = ref('')
+	const comments = ref<CommentItem[]>([] as CommentItem[])
+	const commentLoading = ref(false)
+	const commentLoadingMore = ref(false)
+	const commentPage = ref(1)
+	const commentPages = ref(1)
+	let commentRequest = 0
+	let loadedEp = 0
+	let loadedVideoId = ''
+	const inputPadStyle = ref('padding-bottom:' + Math.max(12, getSafeBottom()) + 'px')
+
+	function requireLogin(): boolean {
+		if (isLoggedIn()) {
+			return true
+		}
+		uni.navigateTo({ url: '/pages/login/login' })
+		return false
+	}
+
+	function onCommentInput(e: UniInputEvent) {
+		try {
+			commentText.value = e.detail.value
+		} catch (_) { }
+	}
+
+	function appendCommentsUnique(list: CommentItem[]) {
+		const merged = comments.value.slice(0)
+		for (let i = 0; i < list.length; i++) {
+			const c = list[i]
+			let exists = false
+			for (let j = 0; j < merged.length; j++) {
+				if (merged[j].id == c.id && c.id > 0) {
+					exists = true
+					break
+				}
+			}
+			if (!exists) {
+				merged.push(c)
+			}
+		}
+		comments.value = merged
+	}
+
+	async function loadComments(reset: boolean) {
+		const vid = props.videoId
+		const ep = props.ep > 0 ? props.ep : 1
+		if (vid.length == 0) {
+			return
+		}
+		if (reset) {
+			commentRequest++
+			commentLoadingMore.value = false
+			commentLoading.value = true
+			comments.value = [] as CommentItem[]
+			commentPage.value = 1
+			commentPages.value = 1
+			loadedEp = ep
+			loadedVideoId = vid
+		} else {
+			if (commentLoadingMore.value || commentPage.value >= commentPages.value) {
+				return
+			}
+			commentLoadingMore.value = true
+		}
+		const request = commentRequest
+		const nextPage = reset ? 1 : (commentPage.value + 1)
+		try {
+			const res = await fetchComments(vid, nextPage, COMMENT_PAGE_SIZE, ep)
+			if (request != commentRequest || props.videoId != vid || props.ep != ep) {
+				return
+			}
+			if (reset) {
+				comments.value = res.items
+			} else {
+				appendCommentsUnique(res.items)
+			}
+			commentPage.value = res.page > 0 ? res.page : nextPage
+			commentPages.value = res.pages > 0 ? res.pages : 1
+			if (res.items.length >= COMMENT_PAGE_SIZE && commentPage.value >= commentPages.value && comments.value.length < res.total) {
+				commentPages.value = commentPage.value + 1
+			}
+			const total = res.total > 0 ? res.total : comments.value.length
+			emit('total', '' + total)
+		} catch (_) {
+			if (request != commentRequest) { return }
+			if (reset) {
+				uni.showToast({ title: '评论加载失败', icon: 'none' })
+			}
+		} finally {
+			if (request == commentRequest) {
+				commentLoading.value = false
+				commentLoadingMore.value = false
+			}
+		}
+	}
+
+	function loadMore() {
+		loadComments(false)
+	}
+
+	function ensureLoaded() {
+		if (!props.active || props.videoId.length == 0) {
+			return
+		}
+		if (loadedVideoId != props.videoId || loadedEp != props.ep || comments.value.length == 0) {
+			loadComments(true)
+		}
+	}
+
+	async function sendComment() {
+		if (!requireLogin()) {
+			return
+		}
+		const t = commentText.value.trim()
+		if (t.length == 0) {
+			uni.showToast({ title: '请输入评论', icon: 'none' })
+			return
+		}
+		const ep = props.ep > 0 ? props.ep : 1
+		try {
+			const request = commentRequest
+			await postComment(props.videoId, t, ep)
+			if (request != commentRequest) { return }
+			commentText.value = ''
+			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
+			loadComments(true)
+		} catch (e) {
+			uni.showToast({ title: '' + e, icon: 'none' })
+		}
+	}
+
+	watch((): boolean => props.active, (_v: boolean) => {
+		ensureLoaded()
+	})
+	watch((): number => props.ep, (_v: number) => {
+		ensureLoaded()
+	})
+	watch((): string => props.videoId, (_v: string) => {
+		ensureLoaded()
+	})
+	watch((): number => props.reloadTick, (_v: number) => {
+		if (props.active) {
+			loadComments(true)
+		}
+	})
+</script>
+
+<style>
+	.pane {
+		flex: 1;
+		flex-direction: column;
+	}
+	.cmt-scroll {
+		width: 100%;
+		background-color: var(--hg-bg-page);
+	}
+	.cmt-head {
+		padding: 12px 16px 4px 16px;
+	}
+	.cmt-head-text {
+		color: var(--hg-text-3);
+		font-size: 12px;
+	}
+	.cmt-foot {
+		padding-top: 12px;
+		padding-bottom: 8px;
+		align-items: center;
+	}
+	.cmt-foot-text {
+		color: var(--hg-text-3);
+		font-size: 12px;
+	}
+	.cmt-empty {
+		padding-top: 48px;
+		align-items: center;
+	}
+	.cmt-empty-text {
+		color: var(--hg-text-3);
+		font-size: 13px;
+	}
+	.cmt-item {
+		padding: 12px 16px;
+		border-bottom-width: 1px;
+		border-bottom-style: solid;
+		border-bottom-color: var(--hg-border);
+	}
+	.cmt-user { color: var(--hg-gold); font-size: 12px; }
+	.cmt-text { margin-top: 6px; color: var(--hg-text-2); font-size: 14px; }
+	.cmt-time { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; }
+	.cmt-scroll-pad { height: 16px; }
+	.cmt-input-row {
+		flex-shrink: 0;
+		flex-direction: row;
+		align-items: center;
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 10px;
+		border-top-width: 1px;
+		border-top-style: solid;
+		border-top-color: var(--hg-border);
+		background-color: var(--hg-surface);
+	}
+	.cmt-input {
+		flex: 1;
+		height: 44px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 22px;
+		background-color: var(--hg-surface-2);
+		color: var(--hg-text);
+		font-size: 15px;
+	}
+	.cmt-send {
+		margin-left: 10px;
+		padding-left: 16px;
+		padding-right: 16px;
+		height: 44px;
+		border-radius: 22px;
+		background-color: var(--hg-gold);
+		align-items: center;
+		justify-content: center;
+	}
+	.cmt-send-press { opacity: 0.8; }
+	.cmt-send-text {
+		color: var(--hg-on-gold);
+		font-size: 15px;
+		font-weight: bold;
+	}
+</style>

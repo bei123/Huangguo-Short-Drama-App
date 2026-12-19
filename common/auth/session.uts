@@ -1,3 +1,5 @@
+import { getSecureValue, setSecureValue, removeSecureValue } from './secure-store.uts'
+
 const TOKEN_KEY = 'hg_token'
 const USER_KEY = 'hg_user_json'
 
@@ -28,12 +30,27 @@ export function getSessionRevision(): number {
 let cachedToken: string | null = null
 let cachedUser: HgUser | null = null
 
+/** 旧版明文存储迁到加密存储，避免升级后掉登录 */
+function migratePlain(key: string): string {
+	const current = getSecureValue(key)
+	if (current.length > 0) {
+		return current
+	}
+	const legacy = uni.getStorageSync(key) as string | null
+	if (legacy == null || (legacy as string).length == 0) {
+		return ''
+	}
+	const value = legacy as string
+	setSecureValue(key, value)
+	uni.removeStorageSync(key)
+	return value
+}
+
 export function getToken(): string {
 	if (cachedToken != null) {
 		return cachedToken!
 	}
-	const t = uni.getStorageSync(TOKEN_KEY) as string | null
-	cachedToken = t != null ? t : ''
+	cachedToken = migratePlain(TOKEN_KEY)
 	return cachedToken!
 }
 
@@ -45,8 +62,8 @@ export function getUser(): HgUser | null {
 	if (cachedUser != null) {
 		return cachedUser
 	}
-	const raw = uni.getStorageSync(USER_KEY) as string | null
-	if (raw == null || raw.length == 0) {
+	const raw = migratePlain(USER_KEY)
+	if (raw.length == 0) {
 		return null
 	}
 	try {
@@ -61,21 +78,21 @@ export function saveSession(token: string, user: HgUser): void {
 	sessionRevision++
 	cachedToken = token
 	cachedUser = user
-	uni.setStorageSync(TOKEN_KEY, token)
-	uni.setStorageSync(USER_KEY, JSON.stringify(user))
+	setSecureValue(TOKEN_KEY, token)
+	setSecureValue(USER_KEY, JSON.stringify(user))
 }
 
 export function updateUser(user: HgUser): void {
 	cachedUser = user
-	uni.setStorageSync(USER_KEY, JSON.stringify(user))
+	setSecureValue(USER_KEY, JSON.stringify(user))
 }
 
 export function clearSession(): void {
 	sessionRevision++
 	cachedToken = ''
 	cachedUser = null
-	uni.removeStorageSync(TOKEN_KEY)
-	uni.removeStorageSync(USER_KEY)
+	removeSecureValue(TOKEN_KEY)
+	removeSecureValue(USER_KEY)
 }
 
 export function emptyUser(): HgUser {

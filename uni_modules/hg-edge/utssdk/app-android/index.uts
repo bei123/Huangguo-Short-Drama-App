@@ -1,5 +1,5 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent } from '../interface.uts'
-import { DxCrypto, VideoOrient } from 'uts.sdk.modules.hgEdge'
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, RemoveSecureValue } from '../interface.uts'
+import { DxCrypto, VideoOrient, SecureStore } from 'uts.sdk.modules.hgEdge'
 import { UTSAndroid } from 'io.dcloud.uts'
 import WebSettings from 'android.webkit.WebSettings'
 
@@ -545,4 +545,34 @@ export const probeVideoSize: ProbeVideoSize = function (url: string, referer: st
 			}, null)
 		}, null)
 	})
+}
+
+export const getSecureValue: GetSecureValue = function (key: string): string {
+	const ctx = UTSAndroid.getAppContext()
+	if (ctx == null) {
+		return ''
+	}
+	try {
+		return SecureStore.get(ctx, key)
+	} catch (_) {
+		return ''
+	}
+}
+
+export const setSecureValue: SetSecureValue = function (key: string, value: string): void {
+	const ctx = UTSAndroid.getAppContext()
+	if (ctx == null) {
+		throw new Error('secure store unavailable')
+	}
+	SecureStore.set(ctx, key, value)
+}
+
+export const removeSecureValue: RemoveSecureValue = function (key: string): void {
+	const ctx = UTSAndroid.getAppContext()
+	if (ctx == null) {
+		return
+	}
+	try {
+		SecureStore.remove(ctx, key)
+	} catch (_) { }
 }

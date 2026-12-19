@@ -98,10 +98,8 @@
 		errorText.value = ''
 		try {
 			items.value = await fetchRanks(type.value)
-			console.log('[rank] type=' + type.value + ' n=' + items.value.length)
 		} catch (e) {
 			errorText.value = '' + e
-			console.log('[rank] fail ' + e)
 		} finally {
 			loading.value = false
 		}

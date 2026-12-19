@@ -374,7 +374,7 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 				let stage = ''
 				try {
 					stage = stageDownload(temp, cacheId)
-				} catch (copyErr) {
+				} catch (_) {
 					unlinkQuiet(temp)
 					reject(new Error('cover stage fail'))
 					return
@@ -460,8 +460,7 @@ function downloadViaRequest(url: string, cacheId: string): Promise<string> {
 					} catch (_) {
 						try {
 							fs.mkdirSync(dir, true)
-						} catch (mkErr) {
-							console.log('[cover] mkdir ' + mkErr)
+						} catch (_) {
 						}
 					}
 					fs.writeFileSync(outPath, plainB64, 'base64')
@@ -646,9 +645,7 @@ async function pullCoverHosts(): Promise<void> {
 		applyWebpConfig(webp)
 		coverFetchedAt = Date.now()
 		uni.setStorageSync(COVER_FETCHED_AT_KEY, '' + coverFetchedAt)
-		console.log('[cover] webp base=' + coverBase + ' hosts=' + coverHosts.length)
-	} catch (e) {
-		console.log('[cover] webp hosts ' + e)
+	} catch (_) {
 	}
 }
 

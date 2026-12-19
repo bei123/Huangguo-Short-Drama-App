@@ -1,7 +1,7 @@
 {
   "id": "hg-edge",
   "displayName": "黄果 dx150 加密通道",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "dx150-edge-v1 ECDH/HKDF/AES-GCM + 图片 AES-CBC",
   "keywords": ["huangguo", "edge", "crypto"],
   "engines": {

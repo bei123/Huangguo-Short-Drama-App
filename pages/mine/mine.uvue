@@ -422,9 +422,8 @@
 			const list = await measureAllEndpoints()
 			lines.value = list
 			currentHost.value = hostOf(getHgBaseUrl())
-		} catch (e) {
+		} catch (_) {
 			uni.showToast({ title: '测速失败', icon: 'none' })
-			console.log('[mine] line measure ' + e)
 		} finally {
 			lineMeasuring.value = false
 		}

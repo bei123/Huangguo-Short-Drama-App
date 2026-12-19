@@ -27,8 +27,7 @@ async function runWarm(): Promise<PageResult<VideoCard>> {
 			cachedAt = Date.now()
 		}
 		return res
-	} catch (e) {
-		console.log('[feed-prefetch] warm fail ' + e)
+	} catch (_) {
 		return emptyPage()
 	}
 }

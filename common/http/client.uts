@@ -60,8 +60,7 @@ export async function publicGet(path: string): Promise<UTSJSONObject> {
 	try {
 		const plain = await plainGet(url)
 		return assertBiz(plain, '')
-	} catch (e) {
-		console.log('[http] plain fail, fallback edge: ' + e)
+	} catch (_) {
 		return await edgeCall('public', 'GET', path, '')
 	}
 }

@@ -134,10 +134,8 @@ export function setThemePref(pref: AppThemePref): void {
 		success: () => {
 			syncStateFromRuntime()
 			emitTheme()
-			console.log('[theme] setAppTheme ok ' + pref + ' isDark=' + themeState.isDark)
 		},
-		fail: (e) => {
-			console.log('[theme] setAppTheme fail ' + e.errMsg)
+		fail: (_e) => {
 			syncStateFromRuntime()
 			emitTheme()
 		}
@@ -168,7 +166,6 @@ export function initTheme(): void {
 	uni.onAppThemeChange((res) => {
 		themeState.isDark = res.appTheme == 'dark'
 		emitTheme()
-		console.log('[theme] appTheme -> ' + res.appTheme)
 	})
 	// #endif
 	// #ifndef APP

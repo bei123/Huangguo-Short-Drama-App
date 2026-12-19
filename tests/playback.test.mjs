@@ -26,7 +26,12 @@ function runtime() {
     createVideoContext: () => ({ pause: noop, play: noop, seek: noop }),
     showToast: noop, vibrateShort: noop
   }
-  const session = load('common/auth/session.uts', 'saveSession,clearSession,getUser,getToken,isLoggedIn,getSessionRevision', { uni })
+  const secure = {
+    getSecureValue: key => storage.get(key) ?? '',
+    setSecureValue: (key, value) => { if (value) storage.set(key, value); else storage.delete(key) },
+    removeSecureValue: key => storage.delete(key)
+  }
+  const session = load('common/auth/session.uts', 'saveSession,clearSession,getUser,getToken,isLoggedIn,getSessionRevision', { uni, ...secure })
   const progress = load('common/playback/progress.uts', 'progressOwner,loadPlayProgress,savePlayProgress,clearPlayProgress', { uni, ...session })
   const hooks = {}
   const pending = []

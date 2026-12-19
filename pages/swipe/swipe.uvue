@@ -141,33 +141,23 @@
 					</view>
 
 					<!-- 底进度：默认极淡细线，拖动时再展开 -->
-					<view
+					<hg-play-progress
 						v-if="slot.index == current && slot.data.playUrl.length > 0 && !speedBoost"
-						class="prog-wrap"
-						:class="seeking ? 'prog-wrap-on' : ''"
-						:style="progWrapStyle"
-						@touchstart.stop="onProgStart"
-						@touchmove.stop="onProgMove"
-						@touchend.stop="onProgEnd"
-						@touchcancel.stop="onProgEnd"
-					>
-						<view v-if="seeking" class="seek-preview" :style="seekPreviewStyle">
-							<view class="seek-preview-frame">
-								<hg-cover :src="slot.data.cover"
-							:priority="slot.index == current ? 4 : 2" :width="PREVIEW_W" :height="PREVIEW_H" :radius="6"></hg-cover>
-							</view>
-							<text class="seek-preview-time">{{seekPreviewTimeText}} / {{formatTime(playDuration)}}</text>
-						</view>
-						<view v-if="seeking" class="prog-times">
-							<text class="prog-time">{{seekPreviewTimeText}}</text>
-							<text class="prog-time">{{formatTime(playDuration)}}</text>
-						</view>
-						<view class="prog-track" :class="seeking ? 'prog-track-on' : ''">
-							<view class="prog-base" :class="seeking ? 'prog-base-on' : ''"></view>
-							<view class="prog-fill" :class="seeking ? 'prog-fill-on' : ''" :style="progFillStyle"></view>
-							<view v-if="seeking" class="prog-thumb" :style="progThumbStyle"></view>
-						</view>
-					</view>
+						:seeking="seeking"
+						:show-preview="true"
+						:cover="slot.data.cover"
+						:preview-time="seekPreviewTimeText"
+						:duration-text="formatTime(playDuration)"
+						:fill-style="progFillStyle"
+						:thumb-style="progThumbStyle"
+						:preview-style="seekPreviewStyle"
+						:wrap-style="progWrapStyle"
+						:preview-w="PREVIEW_W"
+						:preview-h="PREVIEW_H"
+						@start="onProgStart"
+						@move="onProgMove"
+						@end="onProgEnd"
+					></hg-play-progress>
 
 					<!-- 首屏上滑提示 -->
 					<view v-if="slot.index == 0 && showSwipeHint" class="swipe-hint" :class="hintAnimOn ? 'swipe-hint-on' : ''" :style="hintStyle">
@@ -177,104 +167,29 @@
 			</swiper-item>
 		</swiper>
 
-		<!-- 评论半屏：顶栏下滑/右滑关闭，面板右滑关闭 -->
-		<view v-if="commentOpen" class="cmt-mask" :style="cmtMaskLiveStyle" @click="closeComments">
-			<view
-				class="cmt-sheet"
-				:style="cmtSheetLiveStyle"
-				@touchstart="onCmtSheetStart"
-				@touchmove="onCmtSheetMove"
-				@touchend="onCmtSheetEnd"
-				@touchcancel="onCmtSheetEnd"
-				@click.stop="noop"
-			>
-				<view
-					class="cmt-handle-wrap"
-					@touchstart.stop="onCmtHeadStart"
-					@touchmove.stop="onCmtHeadMove"
-					@touchend.stop="onCmtHeadEnd"
-					@touchcancel.stop="onCmtHeadEnd"
-				>
-					<view class="cmt-handle"></view>
-					<text class="cmt-handle-hint">下滑或右滑关闭</text>
-				</view>
-				<view
-					class="cmt-top"
-					@touchstart.stop="onCmtHeadStart"
-					@touchmove.stop="onCmtHeadMove"
-					@touchend.stop="onCmtHeadEnd"
-					@touchcancel.stop="onCmtHeadEnd"
-				>
-					<text class="cmt-title">评论 {{commentTotal > 0 ? ('' + commentTotal) : ''}}</text>
-					<text class="cmt-close" @click="closeComments">关闭</text>
-				</view>
-				<list-view
-					class="cmt-scroll"
-					:style="cmtScrollStyle"
-					direction="vertical"
-					:show-scrollbar="true"
-					@scrolltolower="loadMoreComments"
-				>
-					<list-item>
-					<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
-						<text class="cmt-empty-text">加载中…</text>
-					</view>
-					<view v-else-if="comments.length == 0" class="cmt-empty">
-						<text class="cmt-empty-text">还没有评论，来抢沙发</text>
-					</view>
-					</list-item>
-					<list-item v-for="c in comments" :key="c.id">
-						<view class="cmt-item">
-						<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
-						<text class="cmt-text">{{c.text}}</text>
-						<text class="cmt-time">{{c.createdAt}}</text>
-					</view>
-					</list-item>
-					<list-item>
-					<view v-if="commentLoadingMore" class="cmt-foot">
-						<text class="cmt-foot-text">加载更多…</text>
-					</view>
-					<view v-else-if="comments.length > 0 && commentPage >= commentPages" class="cmt-foot">
-						<text class="cmt-foot-text">没有更多了</text>
-					</view>
-					<view class="cmt-scroll-pad"></view>
-					</list-item>
-				</list-view>
-				<view class="cmt-input-row" :style="cmtInputPadStyle">
-					<input
-						class="cmt-input"
-						type="text"
-						:value="commentDraft"
-						placeholder="说点什么…"
-						placeholder-style="color:var(--hg-text-4)"
-						confirm-type="send"
-						@input="onCommentInput"
-						@confirm="sendComment"
-					/>
-					<view class="cmt-send" hover-class="cmt-send-press" @click="sendComment">
-						<text class="cmt-send-text">发送</text>
-					</view>
-				</view>
-			</view>
-		</view>
+		<hg-comment-sheet
+			:open="commentOpen"
+			:close-tick="commentCloseTick"
+			:video-id="commentVideoId"
+			:ep="commentEp"
+			:win-w="winW"
+			:win-h="winH"
+			@closed="onCommentClosed"
+		></hg-comment-sheet>
 	</view>
 </template>
 
 <script setup lang="uts">
 	import { fetchFeedRecommend } from '../../common/api/content.uts'
 	import { fetchPlayback, fetchVideoDetail } from '../../common/api/huangguo.uts'
-	import { likeVideo, collectVideo, syncHistory, visitVideo, fetchComments, postComment } from '../../common/api/interact.uts'
+	import { likeVideo, collectVideo, syncHistory, visitVideo } from '../../common/api/interact.uts'
 	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
 	import { SwipeItem, cardToItem, episodeToItem, shuffleItems, fetchRandomFeed, pendingIndex } from '../../common/playback/swipe-feed.uts'
-	import { CommentItem } from '../../common/models/extra.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
-	import { colorMask } from '../../common/ui/theme.uts'
-	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
+	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, refreshLayout } from '../../common/ui/layout.uts'
 	import {
-		EASE_DRAWER, EASE_OUT,
-		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
 		DUR_HINT_IN,
 		afterFrame, afterMs, clearTimer
 	} from '../../common/ui/motion.uts'
@@ -291,32 +206,12 @@
 	const PROG_BLOCK_H = 28
 	/** 左下标题块预估高度，上滑提示需抬到其上方 */
 	const HUD_INFO_H = 110
-	const progWrapStyle = ref('bottom:' + getTabBottomGap() + 'px')
+	const progWrapStyle = ref('position:absolute;left:0;right:0;z-index:24;bottom:' + getTabBottomGap() + 'px')
 	const hudActionsStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
 	const hudInfoStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H) + 'px')
 	const hintStyle = ref('bottom:' + (getTabBottomGap() + PROG_BLOCK_H + HUD_INFO_H) + 'px')
-	const cmtSheetH = ref(Math.floor(winH.value * 0.62))
-	// 打开评论时会隐藏原生 Tab，面板贴底；仅留手势条安全距
-	let safeBot = Math.max(16, getSafeBottom())
-	const cmtSheetStyle = ref('height:' + cmtSheetH.value + 'px;margin-bottom:0px')
-	const cmtSheetLiveStyle = ref(cmtSheetStyle.value)
-	const cmtMaskLiveStyle = ref('opacity:0;background-color:' + colorMask())
-	/** 跟手时 transition=0；开合/回弹用整数毫秒 */
-	let cmtTransMs = 0
-	let cmtMaskAlpha = 0.0
-	let commentClosing = false
-	let commentAnimTimer: number = 0
 	let hintAnimTimer: number = 0
-	const commentAnimOn = ref(false)
 	const hintAnimOn = ref(false)
-	let cmtInputPad = Math.max(12, safeBot)
-	const cmtInputPadStyle = ref('padding-bottom:' + cmtInputPad + 'px')
-	// 固定滚动区高度，避免 App 上 flex 滚动裁切导致「看起来加载不全」
-	let cmtScrollH = Math.max(180, cmtSheetH.value - 52 - 48 - 56 - cmtInputPad - 18)
-	const cmtScrollStyle = ref('height:' + cmtScrollH + 'px')
-	const COMMENT_PAGE_SIZE = 30
-	const CMT_CLOSE_X = 96
-	let CMT_CLOSE_Y = Math.max(110, Math.floor(cmtSheetH.value * 0.22))
 
 	function syncSwipeLayout() {
 		refreshLayout()
@@ -327,19 +222,10 @@
 		navStyle.value = 'padding-top:' + statusH.value + 'px'
 		speedBadgeStyle.value = 'top:' + (statusH.value + 52) + 'px'
 		const gap = getTabBottomGap()
-		progWrapStyle.value = 'bottom:' + gap + 'px'
+		progWrapStyle.value = 'position:absolute;left:0;right:0;z-index:24;bottom:' + gap + 'px'
 		hudActionsStyle.value = 'bottom:' + (gap + PROG_BLOCK_H) + 'px'
 		hudInfoStyle.value = 'bottom:' + (gap + PROG_BLOCK_H) + 'px'
 		hintStyle.value = 'bottom:' + (gap + PROG_BLOCK_H + HUD_INFO_H) + 'px'
-		cmtSheetH.value = Math.floor(winH.value * 0.62)
-		safeBot = Math.max(16, getSafeBottom())
-		cmtSheetStyle.value = 'height:' + cmtSheetH.value + 'px;margin-bottom:0px'
-		refreshCmtStyles()
-		cmtInputPad = Math.max(12, safeBot)
-		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
-		cmtScrollH = Math.max(180, cmtSheetH.value - 52 - 48 - 56 - cmtInputPad - 18)
-		cmtScrollStyle.value = 'height:' + cmtScrollH + 'px'
-		CMT_CLOSE_Y = Math.max(110, Math.floor(cmtSheetH.value * 0.22))
 	}
 
 	const items = ref<SwipeItem[]>([] as SwipeItem[])
@@ -381,22 +267,9 @@
 	let feedPage = 1
 	let feedPages = 1
 	const commentOpen = ref(false)
-	let cmtStartX = 0
-	let cmtStartY = 0
-	/** 0 未判定 / 1 右滑 / 2 下滑 */
-	let cmtDragMode = 0
-	let cmtDragX = 0
-	let cmtDragY = 0
-	/** 顶栏手势允许下滑；面板手势仅右滑，避免和列表滚动抢手势 */
-	let cmtAllowDown = false
-	const commentLoading = ref(false)
-	const commentLoadingMore = ref(false)
-	const commentDraft = ref('')
-	const commentTotal = ref(0)
-	const commentPage = ref(1)
-	const commentPages = ref(1)
-	const comments = ref<CommentItem[]>([] as CommentItem[])
-	let commentVideoId = ''
+	const commentCloseTick = ref(0)
+	const commentVideoId = ref('')
+	const commentEp = ref(0)
 	const page = ref(1)
 	const pages = ref(1)
 	const booting = ref(true)
@@ -405,23 +278,6 @@
 	const paused = ref(false)
 	const showSwipeHint = ref(false)
 	const speedBoost = ref(false)
-
-	function refreshCmtStyles() {
-		const ease = cmtTransMs > 0 ? EASE_DRAWER : 'linear'
-		let sheet = cmtSheetStyle.value
-		sheet += ';transition-property:transform;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + ease + ';'
-		// 全程用 translate(x,y)，避免与跟手位移插值时函数族切换跳变
-		if (cmtDragMode == 1 || cmtDragMode == 2) {
-			sheet += 'transform:translate(' + cmtDragX + 'px,' + cmtDragY + 'px);'
-		} else if (!commentAnimOn.value) {
-			sheet += 'transform:translate(0px,' + cmtSheetH.value + 'px);'
-		} else {
-			sheet += 'transform:translate(0px,0px);'
-		}
-		cmtSheetLiveStyle.value = sheet
-		const maskEase = cmtTransMs > 0 ? EASE_OUT : 'linear'
-		cmtMaskLiveStyle.value = 'opacity:' + cmtMaskAlpha.toFixed(2) + ';background-color:' + colorMask() + ';transition-property:opacity;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + maskEase + ';'
-	}
 
 	function revealSwipeHint() {
 		clearTimer(hintAnimTimer)
@@ -452,7 +308,6 @@
 	let listEpoch = 0
 	let openingSeries = false
 	let recorded = ''
-	let commentRequest = 0
 	/** 切走前是否在播；用户手动暂停时仅恢复位置。 */
 	let resumeOnShow = false
 	/** 跳过 onLoad 后的第一次 onShow，避免连拉两次 */
@@ -532,8 +387,6 @@
 		// translateX 跟手更顺，少触发布局
 		return 'transform:translateX(' + seekPreviewLeft.value + 'px)'
 	})
-
-	function noop() { }
 
 	function syncSeekPreviewUi(r: number) {
 		const ratio = clampSeekRatio(r)
@@ -650,8 +503,7 @@
 				paused.value = false
 				ctx.play()
 			}
-		} catch (err) {
-			console.log('[swipe] seek ' + err)
+		} catch (_) {
 		}
 		seeking.value = false
 		wasPlayingBeforeSeek = false
@@ -935,9 +787,8 @@
 			prefetchAround(start)
 			haptic('medium')
 			uni.showToast({ title: '上滑切换下一集', icon: 'none' })
-		} catch (e) {
+		} catch (_) {
 			if (epoch != listEpoch) { return }
-			console.log('[swipe] series ' + e)
 			uni.showToast({ title: '全集加载失败', icon: 'none' })
 		} finally {
 			if (openingSeries) {
@@ -995,9 +846,7 @@
 		try {
 			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.playbackRate(rate)
-			console.log('[swipe] playbackRate -> ' + rate + ' @' + idx)
-		} catch (e) {
-			console.log('[swipe] rate ' + e)
+		} catch (_) {
 		}
 	}
 
@@ -1068,8 +917,7 @@
 		try {
 			const ctx = uni.createVideoContext(swipePlayerId(idx))
 			ctx.play()
-		} catch (e) {
-			console.log('[swipe] boost play ' + e)
+		} catch (_) {
 		}
 		// 先 play 再设倍速，并延后补设，确保真正 2x
 		applyBoostRate(idx)
@@ -1141,8 +989,7 @@
 			} else {
 				ctx.play()
 			}
-		} catch (e) {
-			console.log('[swipe] pause ' + e)
+		} catch (_) {
 		}
 	}
 
@@ -1286,8 +1133,7 @@
 				trimSwipeWindow()
 				prefetchAround(current.value)
 			}
-		} catch (e) {
-			console.log('[swipe] more ' + e)
+		} catch (_) {
 		} finally {
 			if (epoch == listEpoch) { loadingMore.value = false }
 		}
@@ -1386,235 +1232,6 @@
 		}
 	}
 
-	function onCommentInput(e: UniInputEvent) {
-		try {
-			commentDraft.value = e.detail.value
-		} catch (_) { }
-	}
-
-	function appendCommentsUnique(list: CommentItem[]) {
-		const merged = comments.value.slice(0)
-		for (let i = 0; i < list.length; i++) {
-			const c = list[i]
-			let exists = false
-			for (let j = 0; j < merged.length; j++) {
-				if (merged[j].id == c.id && c.id > 0) {
-					exists = true
-					break
-				}
-			}
-			if (!exists) {
-				merged.push(c)
-			}
-		}
-		comments.value = merged
-	}
-
-	async function loadComments(videoId: string, reset: boolean) {
-		if (reset) {
-			commentRequest++
-			commentLoadingMore.value = false
-			commentLoading.value = true
-			comments.value = [] as CommentItem[]
-			commentTotal.value = 0
-			commentPage.value = 1
-			commentPages.value = 1
-		} else {
-			if (commentLoadingMore.value || commentPage.value >= commentPages.value) {
-				return
-			}
-			commentLoadingMore.value = true
-		}
-		const request = commentRequest
-		const nextPage = reset ? 1 : (commentPage.value + 1)
-		let ep = 0
-		const cur = items.value[current.value]
-		if (cur != null && cur.id == videoId && cur.ep > 0) {
-			ep = cur.ep
-		}
-		try {
-			const res = await fetchComments(videoId, nextPage, COMMENT_PAGE_SIZE, ep)
-			if (request != commentRequest || commentVideoId != videoId) {
-				return
-			}
-			if (reset) {
-				comments.value = res.items
-			} else {
-				appendCommentsUnique(res.items)
-			}
-			commentPage.value = res.page > 0 ? res.page : nextPage
-			commentPages.value = res.pages > 0 ? res.pages : 1
-			commentTotal.value = res.total > 0 ? res.total : comments.value.length
-			// 接口偶发 pages=1 但本页满额，继续试下一页
-			if (res.items.length >= COMMENT_PAGE_SIZE && commentPage.value >= commentPages.value && comments.value.length < commentTotal.value) {
-				commentPages.value = commentPage.value + 1
-			}
-		} catch (e) {
-			if (request != commentRequest) { return }
-			console.log('[swipe] comments ' + e)
-			if (reset) {
-				uni.showToast({ title: '评论加载失败', icon: 'none' })
-			}
-		} finally {
-			if (request == commentRequest) {
-				commentLoading.value = false
-				commentLoadingMore.value = false
-			}
-		}
-	}
-
-	function loadMoreComments() {
-		if (commentVideoId.length == 0) {
-			return
-		}
-		loadComments(commentVideoId, false)
-	}
-
-	function resetCmtDrag() {
-		cmtDragMode = 0
-		cmtDragX = 0
-		cmtDragY = 0
-		cmtAllowDown = false
-		if (commentAnimOn.value && !commentClosing) {
-			cmtMaskAlpha = 1
-		}
-		refreshCmtStyles()
-	}
-
-	function applyCmtDrag() {
-		cmtTransMs = 0
-		const dist = cmtDragX > cmtDragY ? cmtDragX : cmtDragY
-		const limit = cmtDragX > cmtDragY ? (CMT_CLOSE_X * 1.4) : (CMT_CLOSE_Y * 1.2)
-		let alpha = 1.0
-		if (limit > 0) {
-			const t = dist / limit
-			alpha = 1.0 * (1 - (t > 1 ? 1 : t))
-			if (alpha < 0.22) {
-				alpha = 0.22
-			}
-		}
-		cmtMaskAlpha = alpha
-		refreshCmtStyles()
-	}
-
-	function beginCmtDrag(e: UniTouchEvent, allowDown: boolean) {
-		cmtStartX = touchPageX(e)
-		cmtStartY = touchPageY(e)
-		cmtDragMode = 0
-		cmtDragX = 0
-		cmtDragY = 0
-		cmtAllowDown = allowDown
-	}
-
-	function moveCmtDrag(e: UniTouchEvent) {
-		const x = touchPageX(e)
-		const y = touchPageY(e)
-		const dx = x - cmtStartX
-		const dy = y - cmtStartY
-		if (cmtDragMode == 0) {
-			if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-				return
-			}
-			if (Math.abs(dx) > Math.abs(dy)) {
-				if (dx > 0) {
-					cmtDragMode = 1
-				} else {
-					cmtDragMode = -1
-					return
-				}
-			} else if (cmtAllowDown && dy > 0) {
-				cmtDragMode = 2
-			} else {
-				cmtDragMode = -1
-				return
-			}
-		}
-		if (cmtDragMode == 1) {
-			cmtDragX = dx > 0 ? dx : 0
-			cmtDragY = 0
-			applyCmtDrag()
-		} else if (cmtDragMode == 2) {
-			cmtDragY = dy > 0 ? dy : 0
-			cmtDragX = 0
-			applyCmtDrag()
-		}
-	}
-
-	function endCmtDrag() {
-		if (cmtDragMode == 1 && cmtDragX >= CMT_CLOSE_X) {
-			// 继续向右甩出后卸掉
-			cmtTransMs = DUR_SHEET_OUT
-			cmtDragX = winW.value
-			cmtMaskAlpha = 0
-			refreshCmtStyles()
-			clearTimer(commentAnimTimer)
-			commentClosing = true
-			commentAnimOn.value = false
-			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
-				finishCloseComments()
-			})
-			return
-		}
-		if (cmtDragMode == 2 && cmtDragY >= CMT_CLOSE_Y) {
-			cmtTransMs = DUR_SHEET_OUT
-			cmtDragY = cmtSheetH.value
-			cmtMaskAlpha = 0
-			refreshCmtStyles()
-			clearTimer(commentAnimTimer)
-			commentClosing = true
-			commentAnimOn.value = false
-			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
-				finishCloseComments()
-			})
-			return
-		}
-		// 未达阈值：先钉在当前位移，下一帧再回弹（否则同 tick 会被合成掉）
-		cmtTransMs = 0
-		refreshCmtStyles()
-		clearTimer(commentAnimTimer)
-		commentAnimTimer = afterFrame(() => {
-			cmtTransMs = DUR_SHEET_SNAP
-			cmtDragMode = 0
-			cmtDragX = 0
-			cmtDragY = 0
-			cmtAllowDown = false
-			cmtMaskAlpha = 1
-			refreshCmtStyles()
-		})
-	}
-
-	function onCmtHeadStart(e: UniTouchEvent) {
-		beginCmtDrag(e, true)
-	}
-
-	function onCmtHeadMove(e: UniTouchEvent) {
-		moveCmtDrag(e)
-	}
-
-	function onCmtHeadEnd(_e: UniTouchEvent) {
-		endCmtDrag()
-	}
-
-	function onCmtSheetStart(e: UniTouchEvent) {
-		beginCmtDrag(e, false)
-	}
-
-	function onCmtSheetMove(e: UniTouchEvent) {
-		// 仅跟右滑；纵向交给列表滚动
-		if (cmtDragMode == 2 || cmtDragMode == -1) {
-			return
-		}
-		moveCmtDrag(e)
-	}
-
-	function onCmtSheetEnd(_e: UniTouchEvent) {
-		if (cmtDragMode == 1) {
-			endCmtDrag()
-		} else {
-			resetCmtDrag()
-		}
-	}
-
 	function openComments(idx: number) {
 		if (idx < 0 || idx >= items.value.length) {
 			return
@@ -1623,117 +1240,36 @@
 		if (it.id.length == 0) {
 			return
 		}
-		if (commentClosing) {
-			return
-		}
 		if (speedBoost.value) {
 			setRate(idx, SPEED_NORMAL)
 			speedBoost.value = false
 		}
 		gestureActive = false
 		longPressFired = false
-		commentVideoId = it.id
-		commentDraft.value = ''
-		clearTimer(commentAnimTimer)
-		commentAnimTimer = 0
-		commentClosing = false
-		cmtDragMode = 0
-		cmtDragX = 0
-		cmtDragY = 0
-		cmtAllowDown = false
-		cmtTransMs = 0
-		cmtMaskAlpha = 0
-		commentAnimOn.value = false
+		commentVideoId.value = it.id
+		commentEp.value = it.ep
 		commentOpen.value = true
-		refreshCmtStyles()
-		// 原生液态 Tab 盖在 WebView 之上，只能先卸掉才沉浸
 		try {
 			uninstallLiquidTabBar()
 		} catch (_) { }
 		haptic('light')
-		loadComments(it.id, true)
-		commentAnimTimer = afterFrame(() => {
-			cmtTransMs = DUR_SHEET_IN
-			cmtMaskAlpha = 1
-			commentAnimOn.value = true
-			refreshCmtStyles()
-			commentAnimTimer = 0
-		})
-	}
-
-	function finishCloseComments() {
-		commentRequest++
-		commentLoading.value = false
-		clearTimer(commentAnimTimer)
-		commentAnimTimer = 0
-		const wasOpen = commentOpen.value
-		commentOpen.value = false
-		commentAnimOn.value = false
-		commentClosing = false
-		commentDraft.value = ''
-		commentVideoId = ''
-		commentLoadingMore.value = false
-		cmtTransMs = 0
-		cmtDragMode = 0
-		cmtDragX = 0
-		cmtDragY = 0
-		cmtAllowDown = false
-		cmtMaskAlpha = 0
-		refreshCmtStyles()
-		if (wasOpen && pageVisible.value) {
-			try {
-				syncLiquidTabIndex('/pages/swipe/swipe')
-			} catch (_) { }
-		}
 	}
 
 	function closeComments() {
-		if (!commentOpen.value || commentClosing) {
+		if (!commentOpen.value) {
 			return
 		}
-		commentClosing = true
-		cmtTransMs = 0
-		cmtDragMode = 0
-		cmtDragX = 0
-		cmtDragY = 0
-		refreshCmtStyles()
-		cmtTransMs = DUR_SHEET_OUT
-		cmtMaskAlpha = 0
-		commentAnimOn.value = false
-		refreshCmtStyles()
-		clearTimer(commentAnimTimer)
-		commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
-			finishCloseComments()
-		})
+		commentCloseTick.value = commentCloseTick.value + 1
 	}
 
-	async function sendComment() {
-		if (!requireLogin()) {
-			return
-		}
-		const t = commentDraft.value.trim()
-		if (t.length == 0) {
-			uni.showToast({ title: '请输入评论', icon: 'none' })
-			return
-		}
-		if (commentVideoId.length == 0) {
-			return
-		}
-		try {
-			let ep = 1
-			const cur = items.value[current.value]
-			if (cur != null && cur.id == commentVideoId && cur.ep > 0) {
-				ep = cur.ep
-			}
-			const request = commentRequest
-			await postComment(commentVideoId, t, ep)
-			if (request != commentRequest) { return }
-			commentDraft.value = ''
-			haptic('medium')
-			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
-			await loadComments(commentVideoId, true)
-		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+	function onCommentClosed() {
+		commentOpen.value = false
+		commentVideoId.value = ''
+		commentEp.value = 0
+		if (pageVisible.value) {
+			try {
+				syncLiquidTabIndex('/pages/swipe/swipe')
+			} catch (_) { }
 		}
 	}
 
@@ -1774,7 +1310,7 @@
 				feedLoadedAt = Date.now()
 				prefetchAround(0)
 			}
-		} catch (e) {
+		} catch (_) {
 			if (epoch != listEpoch) { return }
 			if (items.value.length == 0) {
 				bootError.value = '加载失败，点击重试'
@@ -1782,7 +1318,6 @@
 				markSeen(items.value)
 				prefetchAround(current.value)
 			}
-			console.log('[swipe] reload ' + e)
 		} finally {
 			if (epoch == listEpoch) { booting.value = false }
 		}
@@ -1868,7 +1403,8 @@
 		clearTimer(hintAnimTimer)
 		hintAnimTimer = 0
 		showSwipeHint.value = false
-		finishCloseComments()
+		commentCloseTick.value = commentCloseTick.value + 1
+		onCommentClosed()
 		if (openingSeries) {
 			openingSeries = false
 			uni.hideLoading()
@@ -2088,115 +1624,6 @@
 		width: 56px;
 	}
 
-	.prog-wrap {
-		position: absolute;
-		left: 0;
-		right: 0;
-		z-index: 24;
-		padding-left: 16px;
-		padding-right: 16px;
-		padding-top: 10px;
-		padding-bottom: 4px;
-	}
-
-	.prog-wrap-on {
-		padding-bottom: 8px;
-		z-index: 40;
-	}
-
-	.seek-preview {
-		position: absolute;
-		left: 0;
-		/* 抬到进度条上方足够高，避开底栏与原 HUD 区域 */
-		bottom: 120px;
-		width: 96px;
-		align-items: center;
-		z-index: 42;
-	}
-
-	.seek-preview-frame {
-		width: 96px;
-		height: 128px;
-		border-radius: 8px;
-		border-width: 1px;
-		border-style: solid;
-		border-color: rgba(255, 255, 255, 0.35);
-		overflow: hidden;
-		background-color: var(--hg-surface);
-	}
-
-	.seek-preview-time {
-		margin-top: 6px;
-		color: #FFFFFF;
-		font-size: 11px;
-		background-color: rgba(0, 0, 0, 0.5);
-		padding: 2px 8px;
-		border-radius: 10px;
-	}
-
-	.prog-times {
-		flex-direction: row;
-		justify-content: space-between;
-		margin-bottom: 8px;
-	}
-
-	.prog-time {
-		color: rgba(255, 255, 255, 0.85);
-		font-size: 11px;
-	}
-
-	.prog-track {
-		height: 24px;
-		justify-content: center;
-		position: relative;
-	}
-
-	.prog-track-on {
-		height: 28px;
-	}
-
-	.prog-base {
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: 11px;
-		height: 2px;
-		border-radius: 1px;
-		background-color: rgba(255, 255, 255, 0.18);
-	}
-
-	.prog-base-on {
-		top: 12px;
-		height: 4px;
-		border-radius: 2px;
-		background-color: rgba(255, 255, 255, 0.28);
-	}
-
-	.prog-fill {
-		height: 2px;
-		border-radius: 1px;
-		background-color: rgba(255, 255, 255, 0.72);
-		position: absolute;
-		left: 0;
-		top: 11px;
-	}
-
-	.prog-fill-on {
-		top: 12px;
-		height: 4px;
-		border-radius: 2px;
-		background-color: #FFFFFF;
-	}
-
-	.prog-thumb {
-		position: absolute;
-		top: 6px;
-		width: 12px;
-		height: 12px;
-		border-radius: 6px;
-		background-color: #FFFFFF;
-	}
-
 	.badge-ep {
 		align-self: flex-start;
 		color: var(--hg-on-gold);
@@ -2286,164 +1713,6 @@
 		background-color: rgba(0, 0, 0, 0.58);
 		padding: 2px 6px;
 		border-radius: 8px;
-	}
-
-	.cmt-mask {
-		position: absolute;
-		left: 0;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		background-color: var(--hg-mask);
-		justify-content: flex-end;
-		z-index: 80;
-	}
-
-	.cmt-sheet {
-		background-color: var(--hg-surface);
-		border-top-left-radius: 18px;
-		border-top-right-radius: 18px;
-		border-width: 1px;
-		border-style: solid;
-		border-color: var(--hg-border);
-		overflow: hidden;
-	}
-
-	.cmt-handle-wrap {
-		align-items: center;
-		padding-top: 10px;
-		padding-bottom: 6px;
-	}
-
-	.cmt-handle {
-		width: 40px;
-		height: 4px;
-		border-radius: 2px;
-		background-color: var(--hg-border);
-	}
-
-	.cmt-handle-hint {
-		margin-top: 6px;
-		color: var(--hg-text-3);
-		font-size: 11px;
-	}
-
-	.cmt-top {
-		flex-direction: row;
-		align-items: center;
-		justify-content: space-between;
-		padding: 8px 16px 10px 16px;
-	}
-
-	.cmt-title {
-		color: var(--hg-text);
-		font-size: 16px;
-		font-weight: bold;
-	}
-
-	.cmt-close {
-		color: var(--hg-gold);
-		font-size: 13px;
-		padding: 6px 10px;
-	}
-
-	.cmt-scroll {
-		padding-left: 16px;
-		padding-right: 16px;
-	}
-
-	.cmt-foot {
-		padding-top: 12px;
-		padding-bottom: 8px;
-		align-items: center;
-	}
-
-	.cmt-foot-text {
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-
-	.cmt-empty {
-		padding-top: 40px;
-		align-items: center;
-	}
-
-	.cmt-empty-text {
-		color: var(--hg-text-3);
-		font-size: 13px;
-	}
-
-	.cmt-item {
-		padding-top: 12px;
-		padding-bottom: 12px;
-		border-bottom-width: 1px;
-		border-bottom-style: solid;
-		border-bottom-color: var(--hg-border);
-	}
-
-	.cmt-user {
-		color: var(--hg-gold);
-		font-size: 12px;
-	}
-
-	.cmt-text {
-		margin-top: 6px;
-		color: var(--hg-text-2);
-		font-size: 14px;
-	}
-
-	.cmt-time {
-		margin-top: 6px;
-		color: var(--hg-text-3);
-		font-size: 11px;
-	}
-
-	.cmt-scroll-pad {
-		height: 16px;
-	}
-
-	.cmt-input-row {
-		flex-direction: row;
-		align-items: center;
-		padding-left: 12px;
-		padding-right: 12px;
-		padding-top: 10px;
-		border-top-width: 1px;
-		border-top-style: solid;
-		border-top-color: var(--hg-border);
-		background-color: var(--hg-surface);
-	}
-
-	.cmt-input {
-		flex: 1;
-		height: 44px;
-		padding-left: 12px;
-		padding-right: 12px;
-		border-radius: 22px;
-		background-color: var(--hg-surface-2);
-		color: var(--hg-text);
-		font-size: 15px;
-	}
-
-	.cmt-send {
-		margin-left: 10px;
-		padding-left: 16px;
-		padding-right: 16px;
-		height: 44px;
-		border-radius: 22px;
-		background-color: var(--hg-gold);
-		align-items: center;
-		justify-content: center;
-	}
-
-	.cmt-send-press {
-		opacity: 0.8;
-	}
-
-	.cmt-send-text {
-		color: var(--hg-on-gold);
-		font-size: 13px;
-		font-weight: bold;
 	}
 
 	.swipe-hint {

@@ -49,7 +49,6 @@
 			}
 			cards.value = out
 		}).catch((e) => {
-			console.log('[site-page] ' + e)
 		}).finally(() => {
 			loading.value = false
 		})

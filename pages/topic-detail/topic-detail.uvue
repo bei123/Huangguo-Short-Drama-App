@@ -102,9 +102,8 @@
 			page.value = d.page
 			pages.value = d.pages
 			uni.setNavigationBarTitle({ title: d.topic.title })
-		} catch (e) {
+		} catch (_) {
 			loadError.value = '加载失败，点击重试'
-			console.log('[topic] ' + e)
 		} finally {
 			loading.value = false
 		}

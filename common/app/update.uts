@@ -130,9 +130,13 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		finishCheck(manual, '已是最新版本')
 		return
 	}
-	const url = assetUrl(obj, apkAssetName())
-	if (url.length == 0) {
+	const asset = pickApkAsset(obj, apkAssetName())
+	if (asset.url.length == 0) {
 		finishCheck(manual, '没有对应安装包')
+		return
+	}
+	if (asset.digest.length == 0) {
+		finishCheck(manual, '安装包缺少校验信息')
 		return
 	}
 	setUpdateAvailable(true)
@@ -145,7 +149,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		success: (res) => {
 			busy = false
 			if (res.confirm) {
-				startDownload(url)
+				startDownload(asset.url, asset.digest, asset.size)
 			}
 		},
 		fail: (_) => {
@@ -158,7 +162,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
  * 直接下载：GitHub 资源是 302，HEAD 探测在运行时不可靠，去掉预检。
  * 下载带 UA，进度写到 loading。
  */
-function startDownload(url: string) {
+function startDownload(url: string, expectDigest: string, expectSize: number) {
 	if (downloading) {
 		return
 	}
@@ -182,18 +186,11 @@ function startDownload(url: string) {
 				uni.showToast({ title: '下载失败', icon: 'none' })
 				return
 			}
-			uni.installApk({
-				filePath: path,
-				fail: (err) => {
-					console.log('[update] install ' + (err.errMsg ?? ''))
-					uni.showToast({ title: '无法打开安装', icon: 'none' })
-				}
-			})
+			verifyApk(path, expectDigest, expectSize)
 		},
-		fail: (err) => {
+		fail: (_err) => {
 			uni.hideLoading()
 			downloading = false
-			console.log('[update] download ' + (err.errMsg ?? ''))
 			uni.showToast({ title: '下载失败，请挂代理后再试', icon: 'none' })
 		}
 	})
@@ -222,13 +219,31 @@ function apkAssetName(): string {
 	return 'HGV8a.apk'
 }
 
-function assetUrl(obj: UTSJSONObject, name: string): string {
+type ApkAsset = {
+	url: string
+	digest: string
+	size: number
+}
+
+function emptyAsset(): ApkAsset {
+	return { url: '', digest: '', size: 0 } as ApkAsset
+}
+
+function digestHex(raw: string): string {
+	let s = raw.trim().toLowerCase()
+	if (s.indexOf('sha256:') == 0) {
+		s = s.substring(7)
+	}
+	return s
+}
+
+function pickApkAsset(obj: UTSJSONObject, name: string): ApkAsset {
 	const arr = obj.getArray('assets')
 	if (arr == null) {
-		return ''
+		return emptyAsset()
 	}
 	const list = arr as Array<any>
-	let fallback = ''
+	let fallback = emptyAsset()
 	for (let i = 0; i < list.length; i++) {
 		const item = asObj(list[i])
 		if (item == null) {
@@ -239,14 +254,53 @@ function assetUrl(obj: UTSJSONObject, name: string): string {
 		if (link.length == 0 || file.indexOf('.apk') < 0) {
 			continue
 		}
-		if (file == name) {
-			return link
+		const picked: ApkAsset = {
+			url: link,
+			digest: digestHex(item.getString('digest') ?? ''),
+			size: item.getNumber('size') ?? 0
 		}
-		if (fallback.length == 0) {
-			fallback = link
+		if (file == name) {
+			return picked
+		}
+		if (fallback.url.length == 0) {
+			fallback = picked
 		}
 	}
 	return fallback
+}
+
+function installVerifiedApk(path: string) {
+	uni.installApk({
+		filePath: path,
+		fail: (_err) => {
+			uni.showToast({ title: '无法打开安装', icon: 'none' })
+		}
+	})
+}
+
+/** 下载完成后核对大小和 SHA-256，对不上就不拉起安装 */
+function verifyApk(path: string, expectDigest: string, expectSize: number) {
+	const want = digestHex(expectDigest)
+	if (want.length == 0) {
+		uni.showToast({ title: '安装包校验失败', icon: 'none' })
+		return
+	}
+	uni.getFileSystemManager().getFileInfo({
+		filePath: path,
+		digestAlgorithm: 'sha256',
+		success: (res) => {
+			const size = res.size ?? 0
+			const got = (res.digest ?? '').toLowerCase()
+			if ((expectSize > 0 && size != expectSize) || got != want) {
+				uni.showToast({ title: '安装包校验失败', icon: 'none' })
+				return
+			}
+			installVerifiedApk(path)
+		},
+		fail: (_err) => {
+			uni.showToast({ title: '安装包校验失败', icon: 'none' })
+		}
+	})
 }
 
 function announceBody(body: string): string {

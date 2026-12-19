@@ -160,8 +160,7 @@
 	async function loadChiguaHtml(): Promise<void> {
 		try {
 			postHistory.value = await fetchPostHistoryHtml()
-		} catch (e) {
-			console.log('[history] chigua html fail ' + e)
+		} catch (_) {
 			postHistory.value = [] as PostHistoryItem[]
 		}
 		filterHistory()
@@ -302,7 +301,6 @@
 			} else {
 				errorText.value = '加载失败，点击重试（可先在「我的」切换线路）'
 			}
-			console.log('[my-list] reload ' + e)
 		} finally {
 			loading.value = false
 		}
@@ -324,8 +322,7 @@
 				}
 				rows.value = merged
 			}
-		} catch (e) {
-			console.log('[my-list] more fail ' + e)
+		} catch (_) {
 		} finally {
 			loadingMore.value = false
 		}

@@ -117,7 +117,6 @@
 			items.value = await loadPage(1)
 		} catch (e) {
 			loadError.value = '加载失败，点击重试'
-			console.log('[feed] ' + e)
 			uni.showToast({ title: '' + e, icon: 'none' })
 		} finally {
 			loading.value = false

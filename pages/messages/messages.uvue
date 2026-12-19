@@ -46,8 +46,7 @@
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
-		} catch (e) {
-			console.log('[msg] ' + e)
+		} catch (_) {
 		} finally {
 			loading.value = false
 		}

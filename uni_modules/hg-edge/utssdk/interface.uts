@@ -53,3 +53,12 @@ export type ProbeVideoSize = (url: string, referer: string) => Promise<string>
  * uni-app x 的 getSystemInfoSync().ua 在 App 上就是 uni-app-x/x.xx，不能当本机 UA。
  */
 export type GetSystemUserAgent = () => string
+
+/** 从系统加密存储读取；没有则返回空串 */
+export type GetSecureValue = (key: string) => string
+
+/** 写入系统加密存储；空串表示删除 */
+export type SetSecureValue = (key: string, value: string) => void
+
+/** 删除系统加密存储中的键 */
+export type RemoveSecureValue = (key: string) => void

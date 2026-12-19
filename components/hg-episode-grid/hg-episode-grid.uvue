@@ -1,0 +1,84 @@
+<template>
+	<view class="block">
+		<view class="ep-head">
+			<text class="block-title">选集</text>
+			<text class="ep-head-sub">第 {{currentEp}} 集</text>
+		</view>
+		<view class="ep-grid">
+			<view
+				v-for="ep in episodes"
+				:key="ep.epNum"
+				class="ep-item"
+				:class="ep.epNum == currentEp ? 'ep-active' : (ep.locked ? 'ep-locked' : '')"
+				@click="onPick(ep.epNum, ep.locked)"
+			>
+				<text
+					class="ep-text"
+					:class="ep.epNum == currentEp ? 'ep-text-on' : (ep.locked ? 'ep-text-locked' : '')"
+				>{{ep.locked ? ('锁' + ep.epNum) : ('' + ep.epNum)}}</text>
+			</view>
+		</view>
+		<text v-if="episodes.length <= 1" class="ep-single-tip">本片仅 1 集，相关推荐见下方</text>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { EpisodeItem } from '../../common/models/video.uts'
+
+	const props = defineProps({
+		episodes: { type: Array, default: [] as EpisodeItem[] },
+		currentEp: { type: Number, default: 1 }
+	})
+
+	const emit = defineEmits(['select'])
+
+	function onPick(epNum: number, locked: boolean) {
+		emit('select', '' + epNum + ',' + (locked ? '1' : '0'))
+	}
+</script>
+
+<style>
+	.block { padding: 4px 16px 8px 16px; }
+	.ep-head {
+		flex-direction: row;
+		align-items: flex-end;
+		justify-content: space-between;
+		margin-top: 8px;
+		margin-bottom: 12px;
+	}
+	.block-title {
+		color: var(--hg-text);
+		font-size: 16px;
+		font-weight: bold;
+	}
+	.ep-head-sub {
+		color: var(--hg-gold);
+		font-size: 13px;
+	}
+	.ep-grid { flex-direction: row; flex-wrap: wrap; }
+	.ep-item {
+		width: 56px;
+		height: 44px;
+		margin-right: 8px;
+		margin-bottom: 8px;
+		border-radius: 8px;
+		background-color: var(--hg-surface);
+		align-items: center;
+		justify-content: center;
+	}
+	.ep-active { background-color: var(--hg-gold); }
+	.ep-locked {
+		background-color: var(--hg-surface);
+		border-width: 1px;
+		border-style: solid;
+		border-color: var(--hg-border);
+	}
+	.ep-text { color: var(--hg-text); font-size: 13px; }
+	.ep-text-locked { color: var(--hg-text-3); font-size: 11px; }
+	.ep-text-on { color: var(--hg-on-gold); font-weight: bold; }
+	.ep-single-tip {
+		margin-top: 14px;
+		color: var(--hg-text-3);
+		font-size: 12px;
+	}
+</style>

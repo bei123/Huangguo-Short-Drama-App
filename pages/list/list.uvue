@@ -159,7 +159,6 @@
 			items.value = await fetchPage(1)
 		} catch (e) {
 			errorText.value = '加载失败，点击重试'
-			console.log('[list] fail ' + e)
 			if (!soft) {
 				items.value = [] as VideoCard[]
 			}
@@ -186,8 +185,7 @@
 				merged.push(nextItems[i])
 			}
 			items.value = merged
-		} catch (e) {
-			console.log('[list] more fail ' + e)
+		} catch (_) {
 		} finally {
 			loadingMore.value = false
 		}

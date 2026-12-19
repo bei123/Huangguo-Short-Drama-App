@@ -1,0 +1,664 @@
+<template>
+	<view v-if="open" class="cmt-mask" :style="cmtMaskLiveStyle" @click="closeSheet">
+		<view
+			class="cmt-sheet"
+			:style="cmtSheetLiveStyle"
+			@touchstart="onCmtSheetStart"
+			@touchmove="onCmtSheetMove"
+			@touchend="onCmtSheetEnd"
+			@touchcancel="onCmtSheetEnd"
+			@click.stop="noop"
+		>
+			<view
+				class="cmt-handle-wrap"
+				@touchstart.stop="onCmtHeadStart"
+				@touchmove.stop="onCmtHeadMove"
+				@touchend.stop="onCmtHeadEnd"
+				@touchcancel.stop="onCmtHeadEnd"
+			>
+				<view class="cmt-handle"></view>
+				<text class="cmt-handle-hint">下滑或右滑关闭</text>
+			</view>
+			<view
+				class="cmt-top"
+				@touchstart.stop="onCmtHeadStart"
+				@touchmove.stop="onCmtHeadMove"
+				@touchend.stop="onCmtHeadEnd"
+				@touchcancel.stop="onCmtHeadEnd"
+			>
+				<text class="cmt-title">评论 {{commentTotal > 0 ? ('' + commentTotal) : ''}}</text>
+				<text class="cmt-close" @click="closeSheet">关闭</text>
+			</view>
+			<list-view
+				class="cmt-scroll"
+				:style="cmtScrollStyle"
+				direction="vertical"
+				:show-scrollbar="true"
+				@scrolltolower="loadMoreComments"
+			>
+				<list-item>
+					<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
+						<text class="cmt-empty-text">加载中…</text>
+					</view>
+					<view v-else-if="comments.length == 0" class="cmt-empty">
+						<text class="cmt-empty-text">还没有评论，来抢沙发</text>
+					</view>
+				</list-item>
+				<list-item v-for="c in comments" :key="c.id">
+					<view class="cmt-item">
+						<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
+						<text class="cmt-text">{{c.text}}</text>
+						<text class="cmt-time">{{c.createdAt}}</text>
+					</view>
+				</list-item>
+				<list-item>
+					<view v-if="commentLoadingMore" class="cmt-foot">
+						<text class="cmt-foot-text">加载更多…</text>
+					</view>
+					<view v-else-if="comments.length > 0 && commentPage >= commentPages" class="cmt-foot">
+						<text class="cmt-foot-text">没有更多了</text>
+					</view>
+					<view class="cmt-scroll-pad"></view>
+				</list-item>
+			</list-view>
+			<view class="cmt-input-row" :style="cmtInputPadStyle">
+				<input
+					class="cmt-input"
+					type="text"
+					:value="commentDraft"
+					placeholder="说点什么…"
+					placeholder-style="color:var(--hg-text-4)"
+					confirm-type="send"
+					aria-label="评论内容"
+					@input="onCommentInput"
+					@confirm="sendComment"
+				/>
+				<view class="cmt-send" hover-class="cmt-send-press" @click="sendComment">
+					<text class="cmt-send-text">发送</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { fetchComments, postComment } from '../../common/api/interact.uts'
+	import { CommentItem } from '../../common/models/extra.uts'
+	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { colorMask } from '../../common/ui/theme.uts'
+	import { getSafeBottom } from '../../common/ui/layout.uts'
+	import {
+		EASE_DRAWER, EASE_OUT,
+		DUR_SHEET_IN, DUR_SHEET_OUT, DUR_SHEET_SNAP,
+		afterFrame, afterMs, clearTimer
+	} from '../../common/ui/motion.uts'
+
+	const props = defineProps({
+		open: { type: Boolean, default: false },
+		closeTick: { type: Number, default: 0 },
+		videoId: { type: String, default: '' },
+		ep: { type: Number, default: 0 },
+		winW: { type: Number, default: 390 },
+		winH: { type: Number, default: 860 }
+	})
+
+	const emit = defineEmits(['closed'])
+
+	const COMMENT_PAGE_SIZE = 30
+	const CMT_CLOSE_X = 96
+	let cmtSheetH = Math.floor(props.winH * 0.62)
+	let safeBot = Math.max(16, getSafeBottom())
+	let cmtInputPad = Math.max(12, safeBot)
+	let cmtScrollH = Math.max(180, cmtSheetH - 52 - 48 - 56 - cmtInputPad - 18)
+	let CMT_CLOSE_Y = Math.max(110, Math.floor(cmtSheetH * 0.22))
+	const cmtSheetStyle = ref('height:' + cmtSheetH + 'px;margin-bottom:0px')
+	const cmtSheetLiveStyle = ref(cmtSheetStyle.value)
+	const cmtMaskLiveStyle = ref('opacity:0;background-color:' + colorMask())
+	const cmtInputPadStyle = ref('padding-bottom:' + cmtInputPad + 'px')
+	const cmtScrollStyle = ref('height:' + cmtScrollH + 'px')
+	let cmtTransMs = 0
+	let cmtMaskAlpha = 0.0
+	let commentClosing = false
+	let commentAnimTimer: number = 0
+	const commentAnimOn = ref(false)
+	let cmtStartX = 0
+	let cmtStartY = 0
+	let cmtDragMode = 0
+	let cmtDragX = 0
+	let cmtDragY = 0
+	let cmtAllowDown = false
+	const commentLoading = ref(false)
+	const commentLoadingMore = ref(false)
+	const commentDraft = ref('')
+	const commentTotal = ref(0)
+	const commentPage = ref(1)
+	const commentPages = ref(1)
+	const comments = ref<CommentItem[]>([] as CommentItem[])
+	let commentRequest = 0
+
+	function noop() { }
+
+	function refreshLayoutMetrics() {
+		cmtSheetH = Math.floor(props.winH * 0.62)
+		safeBot = Math.max(16, getSafeBottom())
+		cmtSheetStyle.value = 'height:' + cmtSheetH + 'px;margin-bottom:0px'
+		cmtInputPad = Math.max(12, safeBot)
+		cmtInputPadStyle.value = 'padding-bottom:' + cmtInputPad + 'px'
+		cmtScrollH = Math.max(180, cmtSheetH - 52 - 48 - 56 - cmtInputPad - 18)
+		cmtScrollStyle.value = 'height:' + cmtScrollH + 'px'
+		CMT_CLOSE_Y = Math.max(110, Math.floor(cmtSheetH * 0.22))
+		refreshCmtStyles()
+	}
+
+	function refreshCmtStyles() {
+		const ease = cmtTransMs > 0 ? EASE_DRAWER : 'linear'
+		let sheet = cmtSheetStyle.value
+		sheet += ';transition-property:transform;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + ease + ';'
+		if (cmtDragMode == 1 || cmtDragMode == 2) {
+			sheet += 'transform:translate(' + cmtDragX + 'px,' + cmtDragY + 'px);'
+		} else if (!commentAnimOn.value) {
+			sheet += 'transform:translate(0px,' + cmtSheetH + 'px);'
+		} else {
+			sheet += 'transform:translate(0px,0px);'
+		}
+		cmtSheetLiveStyle.value = sheet
+		const maskEase = cmtTransMs > 0 ? EASE_OUT : 'linear'
+		cmtMaskLiveStyle.value = 'opacity:' + cmtMaskAlpha.toFixed(2) + ';background-color:' + colorMask() + ';transition-property:opacity;transition-duration:' + cmtTransMs + 'ms;transition-timing-function:' + maskEase + ';'
+	}
+
+	function touchPageX(e: UniTouchEvent): number {
+		try {
+			if (e.touches.length > 0) {
+				return e.touches[0].pageX
+			}
+		} catch (_) { }
+		try {
+			if (e.changedTouches.length > 0) {
+				return e.changedTouches[0].pageX
+			}
+		} catch (_) { }
+		return 0
+	}
+
+	function touchPageY(e: UniTouchEvent): number {
+		try {
+			if (e.touches.length > 0) {
+				return e.touches[0].pageY
+			}
+		} catch (_) { }
+		try {
+			if (e.changedTouches.length > 0) {
+				return e.changedTouches[0].pageY
+			}
+		} catch (_) { }
+		return 0
+	}
+
+	function requireLogin(): boolean {
+		if (isLoggedIn()) {
+			return true
+		}
+		uni.navigateTo({ url: '/pages/login/login' })
+		return false
+	}
+
+	function onCommentInput(e: UniInputEvent) {
+		try {
+			commentDraft.value = e.detail.value
+		} catch (_) { }
+	}
+
+	function appendCommentsUnique(list: CommentItem[]) {
+		const merged = comments.value.slice(0)
+		for (let i = 0; i < list.length; i++) {
+			const c = list[i]
+			let exists = false
+			for (let j = 0; j < merged.length; j++) {
+				if (merged[j].id == c.id && c.id > 0) {
+					exists = true
+					break
+				}
+			}
+			if (!exists) {
+				merged.push(c)
+			}
+		}
+		comments.value = merged
+	}
+
+	async function loadComments(reset: boolean) {
+		const videoId = props.videoId
+		if (videoId.length == 0) {
+			return
+		}
+		if (reset) {
+			commentRequest++
+			commentLoadingMore.value = false
+			commentLoading.value = true
+			comments.value = [] as CommentItem[]
+			commentTotal.value = 0
+			commentPage.value = 1
+			commentPages.value = 1
+		} else {
+			if (commentLoadingMore.value || commentPage.value >= commentPages.value) {
+				return
+			}
+			commentLoadingMore.value = true
+		}
+		const request = commentRequest
+		const nextPage = reset ? 1 : (commentPage.value + 1)
+		const ep = props.ep > 0 ? props.ep : 0
+		try {
+			const res = await fetchComments(videoId, nextPage, COMMENT_PAGE_SIZE, ep)
+			if (request != commentRequest || props.videoId != videoId) {
+				return
+			}
+			if (reset) {
+				comments.value = res.items
+			} else {
+				appendCommentsUnique(res.items)
+			}
+			commentPage.value = res.page > 0 ? res.page : nextPage
+			commentPages.value = res.pages > 0 ? res.pages : 1
+			commentTotal.value = res.total > 0 ? res.total : comments.value.length
+			if (res.items.length >= COMMENT_PAGE_SIZE && commentPage.value >= commentPages.value && comments.value.length < commentTotal.value) {
+				commentPages.value = commentPage.value + 1
+			}
+		} catch (_) {
+			if (request != commentRequest) { return }
+			if (reset) {
+				uni.showToast({ title: '评论加载失败', icon: 'none' })
+			}
+		} finally {
+			if (request == commentRequest) {
+				commentLoading.value = false
+				commentLoadingMore.value = false
+			}
+		}
+	}
+
+	function loadMoreComments() {
+		loadComments(false)
+	}
+
+	function resetCmtDrag() {
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = false
+		if (commentAnimOn.value && !commentClosing) {
+			cmtMaskAlpha = 1
+		}
+		refreshCmtStyles()
+	}
+
+	function applyCmtDrag() {
+		cmtTransMs = 0
+		const dist = cmtDragX > cmtDragY ? cmtDragX : cmtDragY
+		const limit = cmtDragX > cmtDragY ? (CMT_CLOSE_X * 1.4) : (CMT_CLOSE_Y * 1.2)
+		let alpha = 1.0
+		if (limit > 0) {
+			const t = dist / limit
+			alpha = 1.0 * (1 - (t > 1 ? 1 : t))
+			if (alpha < 0.22) {
+				alpha = 0.22
+			}
+		}
+		cmtMaskAlpha = alpha
+		refreshCmtStyles()
+	}
+
+	function beginCmtDrag(e: UniTouchEvent, allowDown: boolean) {
+		cmtStartX = touchPageX(e)
+		cmtStartY = touchPageY(e)
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = allowDown
+	}
+
+	function moveCmtDrag(e: UniTouchEvent) {
+		const x = touchPageX(e)
+		const y = touchPageY(e)
+		const dx = x - cmtStartX
+		const dy = y - cmtStartY
+		if (cmtDragMode == 0) {
+			if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+				return
+			}
+			if (Math.abs(dx) > Math.abs(dy)) {
+				if (dx > 0) {
+					cmtDragMode = 1
+				} else {
+					cmtDragMode = -1
+					return
+				}
+			} else if (cmtAllowDown && dy > 0) {
+				cmtDragMode = 2
+			} else {
+				cmtDragMode = -1
+				return
+			}
+		}
+		if (cmtDragMode == 1) {
+			cmtDragX = dx > 0 ? dx : 0
+			cmtDragY = 0
+			applyCmtDrag()
+		} else if (cmtDragMode == 2) {
+			cmtDragY = dy > 0 ? dy : 0
+			cmtDragX = 0
+			applyCmtDrag()
+		}
+	}
+
+	function finishClose() {
+		commentRequest++
+		commentLoading.value = false
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = 0
+		commentClosing = false
+		commentAnimOn.value = false
+		commentDraft.value = ''
+		commentLoadingMore.value = false
+		cmtTransMs = 0
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = false
+		cmtMaskAlpha = 0
+		refreshCmtStyles()
+		emit('closed')
+	}
+
+	function closeSheet() {
+		if (!props.open || commentClosing) {
+			return
+		}
+		commentClosing = true
+		cmtTransMs = 0
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		refreshCmtStyles()
+		cmtTransMs = DUR_SHEET_OUT
+		cmtMaskAlpha = 0
+		commentAnimOn.value = false
+		refreshCmtStyles()
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+			finishClose()
+		})
+	}
+
+	function endCmtDrag() {
+		if (cmtDragMode == 1 && cmtDragX >= CMT_CLOSE_X) {
+			cmtTransMs = DUR_SHEET_OUT
+			cmtDragX = props.winW
+			cmtMaskAlpha = 0
+			refreshCmtStyles()
+			clearTimer(commentAnimTimer)
+			commentClosing = true
+			commentAnimOn.value = false
+			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+				finishClose()
+			})
+			return
+		}
+		if (cmtDragMode == 2 && cmtDragY >= CMT_CLOSE_Y) {
+			cmtTransMs = DUR_SHEET_OUT
+			cmtDragY = cmtSheetH
+			cmtMaskAlpha = 0
+			refreshCmtStyles()
+			clearTimer(commentAnimTimer)
+			commentClosing = true
+			commentAnimOn.value = false
+			commentAnimTimer = afterMs(DUR_SHEET_OUT, () => {
+				finishClose()
+			})
+			return
+		}
+		cmtTransMs = 0
+		refreshCmtStyles()
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = afterFrame(() => {
+			cmtTransMs = DUR_SHEET_SNAP
+			cmtDragMode = 0
+			cmtDragX = 0
+			cmtDragY = 0
+			cmtAllowDown = false
+			cmtMaskAlpha = 1
+			refreshCmtStyles()
+		})
+	}
+
+	function onCmtHeadStart(e: UniTouchEvent) {
+		beginCmtDrag(e, true)
+	}
+	function onCmtHeadMove(e: UniTouchEvent) {
+		moveCmtDrag(e)
+	}
+	function onCmtHeadEnd(_e: UniTouchEvent) {
+		endCmtDrag()
+	}
+	function onCmtSheetStart(e: UniTouchEvent) {
+		beginCmtDrag(e, false)
+	}
+	function onCmtSheetMove(e: UniTouchEvent) {
+		if (cmtDragMode == 2 || cmtDragMode == -1) {
+			return
+		}
+		moveCmtDrag(e)
+	}
+	function onCmtSheetEnd(_e: UniTouchEvent) {
+		if (cmtDragMode == 1) {
+			endCmtDrag()
+		} else {
+			resetCmtDrag()
+		}
+	}
+
+	function openSheet() {
+		if (commentClosing) {
+			return
+		}
+		commentDraft.value = ''
+		clearTimer(commentAnimTimer)
+		commentAnimTimer = 0
+		commentClosing = false
+		cmtDragMode = 0
+		cmtDragX = 0
+		cmtDragY = 0
+		cmtAllowDown = false
+		cmtTransMs = 0
+		cmtMaskAlpha = 0
+		commentAnimOn.value = false
+		refreshLayoutMetrics()
+		loadComments(true)
+		commentAnimTimer = afterFrame(() => {
+			cmtTransMs = DUR_SHEET_IN
+			cmtMaskAlpha = 1
+			commentAnimOn.value = true
+			refreshCmtStyles()
+			commentAnimTimer = 0
+		})
+	}
+
+	async function sendComment() {
+		if (!requireLogin()) {
+			return
+		}
+		const t = commentDraft.value.trim()
+		if (t.length == 0) {
+			uni.showToast({ title: '请输入评论', icon: 'none' })
+			return
+		}
+		if (props.videoId.length == 0) {
+			return
+		}
+		try {
+			const ep = props.ep > 0 ? props.ep : 1
+			const request = commentRequest
+			await postComment(props.videoId, t, ep)
+			if (request != commentRequest) { return }
+			commentDraft.value = ''
+			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
+			await loadComments(true)
+		} catch (e) {
+			uni.showToast({ title: '' + e, icon: 'none' })
+		}
+	}
+
+	watch((): boolean => props.open, (open: boolean) => {
+		if (open) {
+			openSheet()
+		}
+	})
+
+	watch((): number => props.closeTick, (_n: number) => {
+		if (props.open) {
+			closeSheet()
+		}
+	})
+
+	watch((): number => props.winH, (_n: number) => {
+		refreshLayoutMetrics()
+	})
+</script>
+
+<style>
+	.cmt-mask {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		background-color: var(--hg-mask);
+		justify-content: flex-end;
+		z-index: 80;
+	}
+	.cmt-sheet {
+		background-color: var(--hg-surface);
+		border-top-left-radius: 18px;
+		border-top-right-radius: 18px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: var(--hg-border);
+		overflow: hidden;
+	}
+	.cmt-handle-wrap {
+		align-items: center;
+		padding-top: 10px;
+		padding-bottom: 6px;
+	}
+	.cmt-handle {
+		width: 40px;
+		height: 4px;
+		border-radius: 2px;
+		background-color: var(--hg-border);
+	}
+	.cmt-handle-hint {
+		margin-top: 6px;
+		color: var(--hg-text-3);
+		font-size: 11px;
+	}
+	.cmt-top {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding: 8px 16px 10px 16px;
+	}
+	.cmt-title {
+		color: var(--hg-text);
+		font-size: 16px;
+		font-weight: bold;
+	}
+	.cmt-close {
+		color: var(--hg-gold);
+		font-size: 13px;
+		padding: 6px 10px;
+	}
+	.cmt-scroll {
+		padding-left: 16px;
+		padding-right: 16px;
+	}
+	.cmt-foot {
+		padding-top: 12px;
+		padding-bottom: 8px;
+		align-items: center;
+	}
+	.cmt-foot-text {
+		color: var(--hg-text-3);
+		font-size: 12px;
+	}
+	.cmt-empty {
+		padding-top: 40px;
+		align-items: center;
+	}
+	.cmt-empty-text {
+		color: var(--hg-text-3);
+		font-size: 13px;
+	}
+	.cmt-item {
+		padding-top: 12px;
+		padding-bottom: 12px;
+		border-bottom-width: 1px;
+		border-bottom-style: solid;
+		border-bottom-color: var(--hg-border);
+	}
+	.cmt-user {
+		color: var(--hg-gold);
+		font-size: 12px;
+	}
+	.cmt-text {
+		margin-top: 6px;
+		color: var(--hg-text-2);
+		font-size: 14px;
+	}
+	.cmt-time {
+		margin-top: 6px;
+		color: var(--hg-text-3);
+		font-size: 11px;
+	}
+	.cmt-scroll-pad {
+		height: 16px;
+	}
+	.cmt-input-row {
+		flex-direction: row;
+		align-items: center;
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 10px;
+		border-top-width: 1px;
+		border-top-style: solid;
+		border-top-color: var(--hg-border);
+		background-color: var(--hg-surface);
+	}
+	.cmt-input {
+		flex: 1;
+		height: 44px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 22px;
+		background-color: var(--hg-surface-2);
+		color: var(--hg-text);
+		font-size: 15px;
+	}
+	.cmt-send {
+		margin-left: 10px;
+		padding-left: 16px;
+		padding-right: 16px;
+		height: 44px;
+		border-radius: 22px;
+		background-color: var(--hg-gold);
+		align-items: center;
+		justify-content: center;
+	}
+	.cmt-send-press {
+		opacity: 0.8;
+	}
+	.cmt-send-text {
+		color: var(--hg-on-gold);
+		font-size: 13px;
+		font-weight: bold;
+	}
+</style>

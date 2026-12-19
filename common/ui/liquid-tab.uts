@@ -11,8 +11,7 @@ export function enableAppImmersiveEdge(cinema: boolean = false): void {
 	try {
 		const lightChrome = cinema ? false : !resolveIsDark()
 		enableImmersiveEdge(lightChrome)
-	} catch (e) {
-		console.log('[liquid-tab] immersive ' + e)
+	} catch (_) {
 	}
 	// #endif
 }
@@ -39,10 +38,8 @@ function openTab(url: string): void {
 		url: url,
 		success: (_) => {
 			hideSystemTabBar()
-			console.log('[liquid-tab] switchTab ok ' + url)
 		},
-		fail: (err) => {
-			console.log('[liquid-tab] switchTab fail ' + JSON.stringify(err))
+		fail: (_err) => {
 		}
 	})
 }
@@ -51,7 +48,6 @@ function bindSelect(): void {
 	// 每次进入 Tab 页都要换一份回调。switchTab 返回后，旧回调不再进 JS，再点底栏就没有反应。
 	showLiquidTabBar((index: number): void => {
 		const i = Math.floor(index)
-		console.log('[liquid-tab] select ' + i)
 		if (i < 0 || i >= TAB_URLS.length) {
 			return
 		}

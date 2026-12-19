@@ -618,8 +618,7 @@
 						desc: next[idx].desc
 					} as HomeBanner
 				}
-			} catch (e) {
-				console.log('[home] banner title fail ' + next[idx].videoId + ' ' + e)
+			} catch (_) {
 			}
 		}
 		if (request != generation) return
@@ -673,24 +672,20 @@
 						}
 						hotList.value = fallback
 						pumpPaces()
-					}).catch((e2: any) => {
-						console.log('[home] hot ranks fail ' + e2)
+					}).catch((_e2: any) => {
 					})
 				}
-			}).catch((e: any) => {
-				console.log('[home] ssr rows fail ' + e)
+			}).catch((_e: any) => {
 			})
 			fetchOriginalVideos(1).then((res) => {
 				if (request != generation) return
 				saveHomeSoon()
 				originals.value = takeCards(res.items, HOME_ROW_SIZE)
-			}).catch((e: any) => {
-				console.log('[home] original fail ' + e)
+			}).catch((_e: any) => {
 			})
-		} catch (e) {
+		} catch (_) {
 			if (request != generation) return
 			if (!soft && loading.value) errorText.value = '首页加载失败'
-			console.log('[home] fail ' + e)
 			loading.value = false
 		}
 	}

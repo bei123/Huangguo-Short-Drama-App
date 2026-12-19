@@ -69,8 +69,7 @@
 		items.value = [] as PostCard[]
 		try {
 			items.value = await loadPage(1)
-		} catch (e) {
-			console.log('[posts] ' + e)
+		} catch (_) {
 		} finally {
 			loading.value = false
 		}

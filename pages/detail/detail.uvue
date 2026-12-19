@@ -102,46 +102,33 @@
 						</view>
 						<!-- #endif -->
 						<!-- 全屏进度叠在画面底；无操作自动隐藏 -->
-						<view
+						<hg-play-progress
 							v-if="customFullscreen && pageVisible && playUrl.length > 0 && (controlsVisible || seeking)"
-							class="prog-wrap prog-wrap-fs"
-							:class="seeking ? 'prog-wrap-on' : ''"
-							@touchstart.stop="onProgStart"
-							@touchmove.stop="onProgMove"
-							@touchend.stop="onProgEnd"
-							@touchcancel.stop="onProgEnd"
-						>
-							<view v-if="seeking" class="prog-times">
-								<text class="prog-time">{{seekPreviewTimeText}}</text>
-								<text class="prog-time">{{formatTime(playDuration)}}</text>
-							</view>
-							<view class="prog-track" :class="seeking ? 'prog-track-on' : ''">
-								<view class="prog-base" :class="seeking ? 'prog-base-on' : ''"></view>
-								<view class="prog-fill" :class="seeking ? 'prog-fill-on' : ''" :style="progFillStyle"></view>
-								<view v-if="seeking" class="prog-thumb" :style="progThumbStyle"></view>
-							</view>
-						</view>
+							:seeking="seeking"
+							:gold="true"
+							:fullscreen="true"
+							:preview-time="seekPreviewTimeText"
+							:duration-text="formatTime(playDuration)"
+							:fill-style="progFillStyle"
+							:thumb-style="progThumbStyle"
+							@start="onProgStart"
+							@move="onProgMove"
+							@end="onProgEnd"
+						></hg-play-progress>
 					</view>
 					<!-- 非全屏进度条：无操作自动隐藏 -->
-					<view
+					<hg-play-progress
 						v-if="!customFullscreen && pageVisible && playUrl.length > 0 && (controlsVisible || seeking)"
-						class="prog-wrap"
-						:class="seeking ? 'prog-wrap-on' : ''"
-						@touchstart.stop="onProgStart"
-						@touchmove.stop="onProgMove"
-						@touchend.stop="onProgEnd"
-						@touchcancel.stop="onProgEnd"
-					>
-						<view v-if="seeking" class="prog-times">
-							<text class="prog-time">{{seekPreviewTimeText}}</text>
-							<text class="prog-time">{{formatTime(playDuration)}}</text>
-						</view>
-						<view class="prog-track" :class="seeking ? 'prog-track-on' : ''">
-							<view class="prog-base" :class="seeking ? 'prog-base-on' : ''"></view>
-							<view class="prog-fill" :class="seeking ? 'prog-fill-on' : ''" :style="progFillStyle"></view>
-							<view v-if="seeking" class="prog-thumb" :style="progThumbStyle"></view>
-						</view>
-					</view>
+						:seeking="seeking"
+						:gold="true"
+						:preview-time="seekPreviewTimeText"
+						:duration-text="formatTime(playDuration)"
+						:fill-style="progFillStyle"
+						:thumb-style="progThumbStyle"
+						@start="onProgStart"
+						@move="onProgMove"
+						@end="onProgEnd"
+					></hg-play-progress>
 				</view>
 
 				<!-- 标题 + 互动；全屏时卸掉，避免横屏仍占布局 -->
@@ -233,27 +220,11 @@
 					</template>
 
 					<template v-else-if="bodyTab == 1">
-						<view class="block">
-							<view class="ep-head">
-								<text class="block-title">选集</text>
-								<text class="ep-head-sub">第 {{currentEp}} 集</text>
-							</view>
-							<view class="ep-grid">
-								<view
-									v-for="ep in detail!.episodes"
-									:key="ep.epNum"
-									class="ep-item"
-									:class="ep.epNum == currentEp ? 'ep-active' : (ep.locked ? 'ep-locked' : '')"
-									@click="selectEp(ep.epNum, ep.locked)"
-								>
-									<text
-										class="ep-text"
-										:class="ep.epNum == currentEp ? 'ep-text-on' : (ep.locked ? 'ep-text-locked' : '')"
-									>{{ep.locked ? ('锁' + ep.epNum) : ('' + ep.epNum)}}</text>
-								</view>
-							</view>
-							<text v-if="detail!.episodes.length <= 1" class="ep-single-tip">本片仅 1 集，相关推荐见下方</text>
-						</view>
+						<hg-episode-grid
+							:episodes="detail!.episodes"
+							:current-ep="currentEp"
+							@select="onEpisodeSelect"
+						></hg-episode-grid>
 						<view v-if="detail!.episodes.length <= 1 && related.length > 0" class="block">
 							<text class="block-title">相关推荐</text>
 							<scroll-view class="rel-row" direction="horizontal" :show-scrollbar="false">
@@ -273,51 +244,15 @@
 					</template>
 
 					</scroll-view>
-					<list-view v-else class="body-scroll" direction="vertical" :style="bodyScrollStyle" @scrolltolower="onBodyScrollToLower">
-						<list-item class="cmt-head">
-							<text class="cmt-head-text">第 {{currentEp}} 集评论</text>
-						</list-item>
-						<list-item>
-					<view v-if="commentLoading && comments.length == 0" class="cmt-empty">
-							<text class="cmt-empty-text">加载中…</text>
-						</view>
-						<view v-else-if="comments.length == 0" class="cmt-empty">
-							<text class="cmt-empty-text">本集暂无评论</text>
-						</view>
-						</list-item>
-					<list-item v-for="c in comments" :key="c.id">
-						<view class="cmt-item">
-							<text class="cmt-user">{{c.userName.length > 0 ? c.userName : '用户'}}</text>
-							<text class="cmt-text">{{c.text}}</text>
-							<text class="cmt-time">{{c.createdAt}}</text>
-						</view>
-						</list-item>
-					<list-item>
-					<view v-if="commentLoadingMore" class="cmt-foot">
-							<text class="cmt-foot-text">加载更多…</text>
-						</view>
-						<view v-else-if="comments.length > 0 && commentPage >= commentPages" class="cmt-foot">
-							<text class="cmt-foot-text">没有更多了</text>
-						</view>
-						<view class="cmt-scroll-pad"></view>
-					</list-item>
-					</list-view>
-
-					<view v-if="bodyTab == 2" class="cmt-input-row" :style="cmtInputPadStyle">
-						<input
-							class="cmt-input"
-							type="text"
-							:value="commentText"
-							placeholder="说点什么…"
-							placeholder-style="color:var(--hg-text-4)"
-							confirm-type="send"
-							@input="onCommentInput"
-							@confirm="sendComment"
-						/>
-						<view class="cmt-send" hover-class="cmt-send-press" @click="sendComment">
-							<text class="cmt-send-text">发送</text>
-						</view>
-					</view>
+					<hg-detail-comments
+						v-else
+						:video-id="videoId"
+						:ep="currentEp"
+						:active="bodyTab == 2"
+						:reload-tick="commentReloadTick"
+						:scroll-style="bodyScrollStyle"
+						@total="onCommentTotal"
+					></hg-detail-comments>
 				</view>
 			</view>
 	</view>
@@ -328,10 +263,9 @@
 	import { fetchVideoDetail, fetchPlayback } from '../../common/api/huangguo.uts'
 	import {
 		collectVideo, likeVideo, rateVideo, syncHistory, visitVideo,
-		fetchComments, postComment, fetchRelated
+		fetchRelated
 	} from '../../common/api/interact.uts'
 	import { VideoDetail, VideoCard, PlaybackInfo } from '../../common/models/video.uts'
-	import { CommentItem } from '../../common/models/extra.uts'
 	import { isLoggedIn, getUser } from '../../common/auth/session.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
@@ -512,7 +446,6 @@
 	let detailRequest = 0
 	let playRequest = 0
 	let recordedRequest = -1
-	let commentRequest = 0
 	const speedBoost = ref(false)
 	const SPEED_FAST = 2.0
 	const SPEED_NORMAL = 1.0
@@ -577,17 +510,9 @@
 	const pendingScore = ref(5)
 	const rateStars = [1, 2, 3, 4, 5]
 	const descExpanded = ref(false)
-	const COMMENT_PAGE_SIZE = 20
-	const commentText = ref('')
-	const comments = ref<CommentItem[]>([] as CommentItem[])
-	const commentTotal = ref(0)
-	const commentPage = ref(1)
-	const commentPages = ref(1)
-	const commentLoading = ref(false)
-	const commentLoadingMore = ref(false)
-	/** 当前列表对应的集号，切集后用于判断是否需重拉 */
-	const commentsEp = ref(0)
+	const commentReloadTick = ref(0)
 	const related = ref<VideoCard[]>([] as VideoCard[])
+	const commentTotal = ref(0)
 	const commentTabLabel = computed((): string => {
 		if (commentTotal.value > 0) {
 			return '评论 ' + commentTotal.value
@@ -808,8 +733,7 @@
 				ctx.play()
 				videoPlaying.value = true
 			}
-		} catch (err) {
-			console.log('[detail] seek ' + err)
+		} catch (_) {
 		}
 		seeking.value = false
 		wasPlayingBeforeSeek = false
@@ -880,18 +804,15 @@
 		let w = 0
 		let h = 0
 		try {
-			console.log('[detail] meta ' + JSON.stringify(e))
 			w = e.detail.width
 			h = e.detail.height
-		} catch (err) {
-			console.log('[detail] meta parse ' + err)
+		} catch (_) {
 			return
 		}
 		if (w <= 0 || h <= 0) {
 			return
 		}
 		const portrait = h > w
-		console.log('[detail] video size ' + w + 'x' + h + (portrait ? ' portrait' : ' landscape'))
 		applyVideoOrient(portrait, true, epoch)
 	}
 
@@ -908,7 +829,6 @@
 		if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) {
 			return false
 		}
-		console.log('[detail] native size ' + w + 'x' + h + (h > w ? ' portrait' : ' landscape'))
 		applyVideoOrient(h > w, false, epoch)
 		return true
 	}
@@ -924,11 +844,9 @@
 				return
 			}
 			if (portrait != null) {
-				console.log('[detail] stream orient ' + (portrait! ? 'portrait' : 'landscape'))
 				applyVideoOrient(portrait!, false, epoch)
 				return
 			}
-			console.log('[detail] stream orient unknown, try native')
 			// #ifdef APP-ANDROID
 			probeVideoSize(url, HG_REFERER).then((size) => {
 				if (epoch != videoOrientEpoch) {
@@ -936,8 +854,6 @@
 				}
 				if (size.length > 0) {
 					applyOrientFromSizeString(size, epoch)
-				} else {
-					console.log('[detail] native size empty')
 				}
 			})
 			// #endif
@@ -948,8 +864,7 @@
 		try {
 			const ctx = uni.createVideoContext(playerId.value)
 			ctx.playbackRate(rate)
-		} catch (e) {
-			console.log('[detail] rate ' + e)
+		} catch (_) {
 		}
 	}
 
@@ -975,8 +890,7 @@
 					} as UTSJSONObject)
 				}
 			}
-		} catch (e) {
-			console.log('[detail] setPageStyle ' + e)
+		} catch (_) {
 		}
 		try {
 			uni.hideTabBar({ animation: false })
@@ -1066,8 +980,7 @@
 				ctx.play()
 				videoPlaying.value = true
 			}
-		} catch (e) {
-			console.log('[detail] toggle play ' + e)
+		} catch (_) {
 		}
 	}
 
@@ -1138,8 +1051,7 @@
 			const ctx = uni.createVideoContext(playerId.value)
 			ctx.play()
 			videoPlaying.value = true
-		} catch (e) {
-			console.log('[detail] boost play ' + e)
+		} catch (_) {
 		}
 		applyBoostRate()
 	}
@@ -1319,8 +1231,8 @@
 			return
 		}
 		if (bodyTab.value == tab) {
-			if (tab == 2 && (commentsEp.value != currentEp.value || comments.value.length == 0)) {
-				loadComments(true)
+			if (tab == 2) {
+				commentReloadTick.value = commentReloadTick.value + 1
 			}
 			return
 		}
@@ -1331,120 +1243,26 @@
 			syncDetailLayout()
 		}
 		if (tab == 2) {
-			loadComments(true)
+			commentReloadTick.value = commentReloadTick.value + 1
 		}
 	}
 
-	function onBodyScrollToLower() {
-		if (bodyTab.value == 2) {
-			loadMoreComments()
-		}
+	function onCommentTotal(payload: string) {
+		const n = parseInt(payload)
+		commentTotal.value = isNaN(n) ? 0 : n
 	}
 
-	function onCommentInput(e: UniInputEvent) {
-		commentText.value = e.detail.value
-	}
-
-	function appendCommentsUnique(list: CommentItem[]) {
-		const merged = comments.value.slice(0)
-		for (let i = 0; i < list.length; i++) {
-			const c = list[i]
-			let exists = false
-			for (let j = 0; j < merged.length; j++) {
-				if (merged[j].id == c.id) {
-					exists = true
-					break
-				}
-			}
-			if (!exists) {
-				merged.push(c)
-			}
-		}
-		comments.value = merged
-	}
-
-	async function loadComments(reset: boolean) {
-		const vid = videoId.value
-		const ep = currentEp.value > 0 ? currentEp.value : 1
-		if (vid.length == 0) {
+	function onEpisodeSelect(payload: string) {
+		const comma = payload.indexOf(',')
+		if (comma <= 0) {
 			return
 		}
-		if (reset) {
-			commentRequest++
-			commentLoadingMore.value = false
-			commentLoading.value = true
-			comments.value = [] as CommentItem[]
-			commentTotal.value = 0
-			commentPage.value = 1
-			commentPages.value = 1
-			commentsEp.value = ep
-		} else {
-			if (commentLoadingMore.value || commentPage.value >= commentPages.value) {
-				return
-			}
-			commentLoadingMore.value = true
-		}
-		const request = commentRequest
-		const nextPage = reset ? 1 : (commentPage.value + 1)
-		try {
-			const res = await fetchComments(vid, nextPage, COMMENT_PAGE_SIZE, ep)
-			// 请求期间切集 / 关评论区则丢弃
-			if (request != commentRequest || videoId.value != vid || currentEp.value != ep) {
-				return
-			}
-			if (reset) {
-				comments.value = res.items
-			} else {
-				appendCommentsUnique(res.items)
-			}
-			commentPage.value = res.page > 0 ? res.page : nextPage
-			commentPages.value = res.pages > 0 ? res.pages : 1
-			commentTotal.value = res.total > 0 ? res.total : comments.value.length
-			commentsEp.value = ep
-			if (res.items.length >= COMMENT_PAGE_SIZE && commentPage.value >= commentPages.value && comments.value.length < commentTotal.value) {
-				commentPages.value = commentPage.value + 1
-			}
-		} catch (e) {
-			if (request != commentRequest) { return }
-			console.log('[detail] comments ' + e)
-			if (reset) {
-				uni.showToast({ title: '评论加载失败', icon: 'none' })
-			}
-		} finally {
-			if (request == commentRequest) {
-				commentLoading.value = false
-				commentLoadingMore.value = false
-			}
-		}
-	}
-
-	function loadMoreComments() {
-		loadComments(false)
-	}
-
-	async function sendComment() {
-		if (!requireLogin()) { return }
-		const t = commentText.value.trim()
-		if (t.length == 0) {
-			uni.showToast({ title: '请输入评论', icon: 'none' })
+		const ep = parseInt(payload.substring(0, comma))
+		const locked = payload.substring(comma + 1) == '1'
+		if (isNaN(ep)) {
 			return
 		}
-		const ep = currentEp.value > 0 ? currentEp.value : 1
-		try {
-			const request = playRequest
-			await postComment(videoId.value, t, ep)
-			if (request != playRequest) { return }
-			commentText.value = ''
-			// 新评 status:0 待审，公开展示列表里不会立刻出现
-			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
-			if (bodyTab.value != 2) {
-				bodyTab.value = 2
-				syncDetailLayout()
-			}
-			loadComments(true)
-		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
-		}
+		selectEp(ep, locked)
 	}
 
 	function goAuthor() {
@@ -1494,8 +1312,7 @@
 			const ctx = uni.createVideoContext(playerId.value)
 			ctx.play()
 			videoPlaying.value = true
-		} catch (e) {
-			console.log('[detail] createVideoContext play fail ' + e)
+		} catch (_) {
 		}
 	}
 
@@ -1507,16 +1324,7 @@
 		currentEp.value = ep
 		userPaused.value = false
 		if (bodyTab.value == 2) {
-			loadComments(true)
-		} else if (commentsEp.value != ep) {
-			commentRequest++
-			commentLoading.value = false
-			commentLoadingMore.value = false
-			comments.value = [] as CommentItem[]
-			commentTotal.value = 0
-			commentPage.value = 1
-			commentPages.value = 1
-			commentsEp.value = 0
+			commentReloadTick.value = commentReloadTick.value + 1
 		}
 		try {
 			let info: PlaybackInfo | null = null
@@ -1532,7 +1340,7 @@
 			playUrl.value = info.url
 			playTip.value = ''
 			inferOrientFromStream(info.url)
-		} catch (e) {
+		} catch (_) {
 			if (request != playRequest) { return }
 			playTip.value = '播放失败'
 			if (pageVisible.value) {
@@ -1555,7 +1363,6 @@
 		const playPrefetch = fetchPlayback(vid, startGuess).then((info: PlaybackInfo): PlaybackInfo | null => {
 			return info
 		}).catch((e: any): PlaybackInfo | null => {
-			console.log('[detail] playback prefetch fail ' + e)
 			return null
 		})
 		try {
@@ -1600,10 +1407,9 @@
 				}
 			}
 			await playEpisode(startEp, startEp == startGuess ? playPrefetch : null)
-		} catch (e) {
+		} catch (_) {
 			if (disposed || request != detailRequest) { return }
 			errorText.value = '加载失败，点击重试'
-			console.log('[detail] fail ' + e)
 			loading.value = false
 		}
 	}
@@ -1672,7 +1478,6 @@
 	onUnload(() => {
 		disposed = true
 		playRequest++
-		commentRequest++
 		pageVisible.value = false
 		clearTimer(rateAnimTimer)
 		exitCustomFullscreen()
@@ -1910,27 +1715,6 @@
 		border-style: solid;
 		border-color: rgba(232, 194, 122, 0.55);
 	}
-	.prog-wrap {
-		width: 100%;
-		padding-left: 16px;
-		padding-right: 16px;
-		padding-top: 8px;
-		padding-bottom: 10px;
-		background-color: #000000;
-	}
-	.prog-wrap-fs {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		z-index: 18;
-		padding-bottom: 18px;
-		background-color: rgba(0, 0, 0, 0.35);
-	}
-	.prog-wrap-on {
-		padding-top: 4px;
-		padding-bottom: 12px;
-	}
 	.seek-preview {
 		position: absolute;
 		left: 0;
@@ -1957,60 +1741,6 @@
 		background-color: rgba(0, 0, 0, 0.55);
 		padding: 2px 8px;
 		border-radius: 10px;
-	}
-	.prog-times {
-		flex-direction: row;
-		justify-content: space-between;
-		margin-bottom: 6px;
-	}
-	.prog-time {
-		color: rgba(255, 255, 255, 0.85);
-		font-size: 11px;
-	}
-	.prog-track {
-		height: 18px;
-		justify-content: center;
-		position: relative;
-	}
-	.prog-track-on {
-		height: 22px;
-	}
-	.prog-base {
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: 8px;
-		height: 2px;
-		border-radius: 1px;
-		background-color: rgba(255, 255, 255, 0.22);
-	}
-	.prog-base-on {
-		top: 9px;
-		height: 3px;
-		border-radius: 2px;
-		background-color: rgba(255, 255, 255, 0.28);
-	}
-	.prog-fill {
-		height: 2px;
-		border-radius: 1px;
-		background-color: rgba(232, 194, 122, 0.95);
-		position: absolute;
-		left: 0;
-		top: 8px;
-	}
-	.prog-fill-on {
-		top: 9px;
-		height: 3px;
-		border-radius: 2px;
-		background-color: #E8C27A;
-	}
-	.prog-thumb {
-		position: absolute;
-		top: 4px;
-		width: 12px;
-		height: 12px;
-		border-radius: 6px;
-		background-color: #FFFFFF;
 	}
 	.center-play {
 		position: absolute;
@@ -2134,122 +1864,6 @@
 	.desc { margin-top: 12px; color: var(--hg-text-2); font-size: 13px; text-overflow: ellipsis; }
 	.desc-toggle { margin-top: 6px; color: var(--hg-gold); font-size: 14px; padding: 8px 0; }
 	.block { padding: 4px 16px 8px 16px; }
-	.ep-head {
-		flex-direction: row;
-		align-items: flex-end;
-		justify-content: space-between;
-		margin-top: 8px;
-		margin-bottom: 12px;
-	}
-	.ep-single-tip {
-		margin-top: 14px;
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-	.block-title {
-		color: var(--hg-text); font-size: 16px; font-weight: bold;
-	}
-	.ep-head-sub {
-		color: var(--hg-gold);
-		font-size: 13px;
-	}
-	.ep-grid { flex-direction: row; flex-wrap: wrap; }
-	.ep-item {
-		width: 56px; height: 44px; margin-right: 8px; margin-bottom: 8px; border-radius: 8px;
-		background-color: var(--hg-surface); align-items: center; justify-content: center;
-	}
-	.ep-active { background-color: var(--hg-gold); }
-	.ep-locked {
-		background-color: var(--hg-surface);
-		border-width: 1px;
-		border-style: solid;
-		border-color: var(--hg-border);
-	}
-	.ep-text { color: var(--hg-text); font-size: 13px; }
-	.ep-text-locked { color: var(--hg-text-3); font-size: 11px; }
-	.ep-text-on { color: var(--hg-on-gold); font-weight: bold; }
 	.rel-row { height: 248px; flex-direction: row; }
 	.bottom-space { height: 32px; }
-	.cmt-head {
-		padding: 12px 16px 4px 16px;
-	}
-	.cmt-head-text {
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-	.cmt-foot {
-		padding-top: 12px;
-		padding-bottom: 8px;
-		align-items: center;
-	}
-	.cmt-foot-text {
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-	.cmt-empty {
-		padding-top: 48px;
-		align-items: center;
-	}
-	.cmt-empty-text {
-		color: var(--hg-text-3);
-		font-size: 13px;
-	}
-	.cmt-item {
-		padding: 12px 16px;
-		border-bottom-width: 1px;
-		border-bottom-style: solid;
-		border-bottom-color: var(--hg-border);
-	}
-	.cmt-user { color: var(--hg-gold); font-size: 12px; }
-	.cmt-text { margin-top: 6px; color: var(--hg-text-2); font-size: 14px; }
-	.cmt-time { margin-top: 6px; color: var(--hg-text-3); font-size: 12px; }
-	.cmt-scroll-pad { height: 16px; }
-	.cmt-input-row {
-		flex-shrink: 0;
-		flex-direction: row;
-		align-items: center;
-		padding-left: 12px;
-		padding-right: 12px;
-		padding-top: 10px;
-		border-top-width: 1px;
-		border-top-style: solid;
-		border-top-color: var(--hg-border);
-		background-color: var(--hg-surface);
-	}
-	.cmt-input {
-		flex: 1;
-		height: 44px;
-		padding-left: 12px;
-		padding-right: 12px;
-		border-radius: 22px;
-		background-color: var(--hg-surface-2);
-		color: var(--hg-text);
-		font-size: 15px;
-	}
-	.cmt-send {
-		margin-left: 10px;
-		padding-left: 16px;
-		padding-right: 16px;
-		height: 44px;
-		border-radius: 22px;
-		background-color: var(--hg-gold);
-		align-items: center;
-		justify-content: center;
-	}
-	.cmt-send-press { opacity: 0.8; }
-	.cmt-send-text {
-		color: var(--hg-on-gold);
-		font-size: 15px;
-		font-weight: bold;
-	}
-	.rate-cancel {
-		padding: 12px;
-		min-width: 44px;
-		text-align: center;
-	}
-	.tag {
-		font-size: 13px;
-		padding: 10px 12px;
-		border-radius: 8px;
-	}
 </style>

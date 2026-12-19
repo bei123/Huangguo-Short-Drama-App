@@ -222,9 +222,8 @@
 				previewAnimOn.value = true
 				previewAnimTimer = 0
 			})
-		} catch (e) {
+		} catch (_) {
 			uni.showToast({ title: '预览失败', icon: 'none' })
-			console.log('[post] preview ' + e)
 		} finally {
 			uni.hideLoading()
 			previewBusy = false
@@ -254,9 +253,8 @@
 			if (isLoggedIn() && postId.value.length > 0) {
 				visitPost(postId.value)
 			}
-		} catch (e) {
+		} catch (_) {
 			errorText.value = '加载失败，点击重试'
-			console.log('[post] ' + e)
 		} finally {
 			loading.value = false
 		}

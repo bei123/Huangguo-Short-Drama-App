@@ -1,4 +1,4 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent } from '../interface.uts';
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, RemoveSecureValue } from '../interface.uts';
 import { DxCrypto } from 'DxCrypto';
 import { FontMetrics } from 'FontMetrics';
 import { SystemUA } from 'SystemUA';
@@ -372,4 +372,11 @@ export const getSystemUserAgent: GetSystemUserAgent = function (): string {
         console.log('[hg-edge] getSystemUserAgent ' + e);
     }
     return '';
+};
+export const getSecureValue: GetSecureValue = function (_key: string): string {
+    return '';
+};
+export const setSecureValue: SetSecureValue = function (_key: string, _value: string): void {
+};
+export const removeSecureValue: RemoveSecureValue = function (_key: string): void {
 };

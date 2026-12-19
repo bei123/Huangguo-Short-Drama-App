@@ -1,0 +1,194 @@
+<template>
+	<view
+		class="prog-wrap"
+		:class="wrapClass"
+		:style="wrapStyle"
+		@touchstart.stop="onStart"
+		@touchmove.stop="onMove"
+		@touchend.stop="onEnd"
+		@touchcancel.stop="onEnd"
+	>
+		<view v-if="seeking && showPreview" class="seek-preview" :style="previewStyle">
+			<view class="seek-preview-frame" :class="previewWide ? 'seek-preview-frame-wide' : ''">
+				<hg-cover :src="cover" :priority="4" :width="previewW" :height="previewH" :radius="6"></hg-cover>
+			</view>
+			<text class="seek-preview-time">{{previewTime}} / {{durationText}}</text>
+		</view>
+		<view v-if="seeking" class="prog-times">
+			<text class="prog-time">{{previewTime}}</text>
+			<text class="prog-time">{{durationText}}</text>
+		</view>
+		<view class="prog-track" :class="seeking ? 'prog-track-on' : ''">
+			<view class="prog-base" :class="seeking ? 'prog-base-on' : ''"></view>
+			<view class="prog-fill" :class="fillClass" :style="fillStyle"></view>
+			<view v-if="seeking" class="prog-thumb" :style="thumbStyle"></view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	const props = defineProps({
+		seeking: { type: Boolean, default: false },
+		showPreview: { type: Boolean, default: false },
+		previewWide: { type: Boolean, default: false },
+		gold: { type: Boolean, default: false },
+		fullscreen: { type: Boolean, default: false },
+		cover: { type: String, default: '' },
+		previewTime: { type: String, default: '0:00' },
+		durationText: { type: String, default: '0:00' },
+		fillStyle: { type: String, default: '' },
+		thumbStyle: { type: String, default: '' },
+		previewStyle: { type: String, default: '' },
+		wrapStyle: { type: String, default: '' },
+		previewW: { type: Number, default: 96 },
+		previewH: { type: Number, default: 128 }
+	})
+
+	const emit = defineEmits(['start', 'move', 'end'])
+
+	const wrapClass = computed((): string => {
+		let cls = props.seeking ? 'prog-wrap-on' : ''
+		if (props.fullscreen) {
+			cls = cls.length > 0 ? (cls + ' prog-wrap-fs') : 'prog-wrap-fs'
+		}
+		if (props.gold && !props.fullscreen) {
+			cls = cls.length > 0 ? (cls + ' prog-wrap-gold') : 'prog-wrap-gold'
+		}
+		return cls
+	})
+
+	const fillClass = computed((): string => {
+		let cls = props.seeking ? 'prog-fill-on' : ''
+		if (props.gold) {
+			cls = cls.length > 0 ? (cls + ' prog-fill-gold') : 'prog-fill-gold'
+		}
+		return cls
+	})
+
+	function onStart(e: UniTouchEvent) {
+		emit('start', e)
+	}
+	function onMove(e: UniTouchEvent) {
+		emit('move', e)
+	}
+	function onEnd(e: UniTouchEvent) {
+		emit('end', e)
+	}
+</script>
+
+<style>
+	.prog-wrap {
+		width: 100%;
+		padding-left: 16px;
+		padding-right: 16px;
+		padding-top: 10px;
+		padding-bottom: 4px;
+	}
+	.prog-wrap-on {
+		padding-bottom: 8px;
+		z-index: 40;
+	}
+	.prog-wrap-gold {
+		padding-top: 8px;
+		padding-bottom: 10px;
+		background-color: #000000;
+	}
+	.prog-wrap-fs {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 18;
+		padding-bottom: 18px;
+		background-color: rgba(0, 0, 0, 0.35);
+	}
+	.seek-preview {
+		position: absolute;
+		left: 0;
+		bottom: 120px;
+		width: 96px;
+		align-items: center;
+		z-index: 42;
+	}
+	.seek-preview-frame {
+		width: 96px;
+		height: 128px;
+		border-radius: 8px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.35);
+		overflow: hidden;
+		background-color: var(--hg-surface);
+	}
+	.seek-preview-frame-wide {
+		width: 120px;
+		height: 68px;
+		border-radius: 6px;
+		background-color: #1A1C20;
+	}
+	.seek-preview-time {
+		margin-top: 6px;
+		color: #FFFFFF;
+		font-size: 11px;
+		background-color: rgba(0, 0, 0, 0.5);
+		padding: 2px 8px;
+		border-radius: 10px;
+	}
+	.prog-times {
+		flex-direction: row;
+		justify-content: space-between;
+		margin-bottom: 8px;
+	}
+	.prog-time {
+		color: rgba(255, 255, 255, 0.85);
+		font-size: 11px;
+	}
+	.prog-track {
+		height: 24px;
+		justify-content: center;
+		position: relative;
+	}
+	.prog-track-on {
+		height: 28px;
+	}
+	.prog-base {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 11px;
+		height: 2px;
+		border-radius: 1px;
+		background-color: rgba(255, 255, 255, 0.18);
+	}
+	.prog-base-on {
+		top: 12px;
+		height: 4px;
+		border-radius: 2px;
+		background-color: rgba(255, 255, 255, 0.28);
+	}
+	.prog-fill {
+		height: 2px;
+		border-radius: 1px;
+		background-color: rgba(255, 255, 255, 0.72);
+		position: absolute;
+		left: 0;
+		top: 11px;
+	}
+	.prog-fill-on {
+		top: 12px;
+		height: 4px;
+		border-radius: 2px;
+		background-color: #FFFFFF;
+	}
+	.prog-fill-gold {
+		background-color: rgba(232, 194, 122, 0.95);
+	}
+	.prog-thumb {
+		position: absolute;
+		top: 6px;
+		width: 12px;
+		height: 12px;
+		border-radius: 6px;
+		background-color: #FFFFFF;
+	}
+</style>

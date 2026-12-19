@@ -297,8 +297,7 @@ export async function fetchPostDetail(id: string): Promise<PostDetail> {
 export async function visitPost(id: string): Promise<void> {
 	try {
 		await userPost('/api/posts/' + encodeURIComponent(id) + '/visit', '{}')
-	} catch (e) {
-		console.log('[post] visit fail ' + e)
+	} catch (_) {
 	}
 }
 

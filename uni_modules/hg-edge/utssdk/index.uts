@@ -11,7 +11,10 @@ import {
 	ClearEdgeSessions,
 	BodyPointSize,
 	ProbeVideoSize,
-	GetSystemUserAgent
+	GetSystemUserAgent,
+	GetSecureValue,
+	SetSecureValue,
+	RemoveSecureValue
 } from './interface.uts'
 
 export type {
@@ -23,7 +26,10 @@ export type {
 	ClearEdgeSessions,
 	BodyPointSize,
 	ProbeVideoSize,
-	GetSystemUserAgent
+	GetSystemUserAgent,
+	GetSecureValue,
+	SetSecureValue,
+	RemoveSecureValue
 } from './interface.uts'
 
 function notSupported(name: string): Error {
@@ -74,4 +80,14 @@ export const probeVideoSize: ProbeVideoSize = function (_url: string, _referer: 
 
 export const getSystemUserAgent: GetSystemUserAgent = function (): string {
 	return ''
+}
+
+export const getSecureValue: GetSecureValue = function (_key: string): string {
+	return ''
+}
+
+export const setSecureValue: SetSecureValue = function (_key: string, _value: string): void {
+}
+
+export const removeSecureValue: RemoveSecureValue = function (_key: string): void {
 }

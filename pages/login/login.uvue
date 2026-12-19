@@ -11,9 +11,9 @@
 				<text class="tab" :class="mode == 'register' ? 'tab-on' : ''" @click="mode = 'register'">注册</text>
 			</view>
 
-			<input class="input" type="text" :value="username" placeholder="账号" placeholder-style="color:var(--hg-text-4)" @input="onUser" />
-			<input class="input" type="password" :value="password" placeholder="密码" placeholder-style="color:var(--hg-text-4)" @input="onPwd" />
-			<input v-if="mode == 'register'" class="input" type="password" :value="confirm" placeholder="确认密码" placeholder-style="color:var(--hg-text-4)" @input="onConfirm" />
+			<input class="input" type="text" :value="username" placeholder="账号" aria-label="账号" placeholder-style="color:var(--hg-text-4)" @input="onUser" />
+			<input class="input" type="password" :value="password" placeholder="密码" placeholder-style="color:var(--hg-text-4)" aria-label="密码" @input="onPwd" />
+			<input v-if="mode == 'register'" class="input" type="password" :value="confirm" placeholder="确认密码" aria-label="确认密码" placeholder-style="color:var(--hg-text-4)" @input="onConfirm" />
 
 			<view class="btn" hover-class="btn-hover" @click="submit">
 				<text class="btn-text">{{busy ? '请稍候…' : (mode == 'login' ? '登录' : '注册并登录')}}</text>

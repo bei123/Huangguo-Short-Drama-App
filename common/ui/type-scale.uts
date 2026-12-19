@@ -55,8 +55,7 @@ function readOsFontScale(): number {
 		if (pt > 0) {
 			return pt / BODY_BASE
 		}
-	} catch (e) {
-		console.log('[type-scale] bodyPointSize fail ' + e)
+	} catch (_) {
 	}
 	return 1.0
 }

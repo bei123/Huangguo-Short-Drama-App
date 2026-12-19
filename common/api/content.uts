@@ -135,8 +135,7 @@ async function resolveCardsByIds(ids: string[], byId: Map<string, VideoCard>, ta
 				byId.set(id, card)
 				out.push(card)
 			}
-		} catch (e) {
-			console.log('[' + tag + '] detail fail ' + id + ' ' + e)
+		} catch (_) {
 		}
 	}
 	return out
@@ -146,21 +145,45 @@ async function resolveCardsByIds(ids: string[], byId: Map<string, VideoCard>, ta
  * 一次拉首页 HTML，同时解析精选 + 热播（避免两轮 SSR 请求）。
  * 池子：原创新片 / 热播接口 / 推荐接口并行。
  */
+function rankToCard(r: RankItem): VideoCard {
+	return {
+		id: r.videoId,
+		title: r.title,
+		cover: r.cover,
+		score: r.score,
+		hot: r.metricValue,
+		episodeCount: r.episodeCount,
+		isFinished: r.isFinished,
+		tags: r.tags,
+		desc: '',
+		badge: r.rank > 0 && r.rank <= 3 ? ('TOP' + r.rank) : '',
+		durationSec: 0,
+		cateId: ''
+	} as VideoCard
+}
+
+function takeCards(list: VideoCard[], limit: number): VideoCard[] {
+	const out: VideoCard[] = [] as VideoCard[]
+	const n = list.length < limit ? list.length : limit
+	for (let i = 0; i < n; i++) {
+		out.push(list[i])
+	}
+	return out
+}
+
 export async function fetchHomeSsrRows(): Promise<{ featured: VideoCard[], hot: VideoCard[] }> {
-	const empty = { featured: [] as VideoCard[], hot: [] as VideoCard[] }
 	let html = ''
 	try {
 		html = await plainGetText(getHgBaseUrl() + '/')
-	} catch (e) {
-		console.log('[home-ssr] html fail ' + e)
-		return empty
+	} catch (_) {
+		html = ''
 	}
-	const featuredIds = parseHomeFeaturedIds(html)
-	const hotIds = parseHomeHotIds(html)
-	if (featuredIds.length == 0 && hotIds.length == 0) {
-		return empty
-	}
+	const featuredIds = html.length > 0 ? parseHomeFeaturedIds(html) : [] as string[]
+	const hotIds = html.length > 0 ? parseHomeHotIds(html) : [] as string[]
 	const byId = new Map<string, VideoCard>()
+	const originalCards: VideoCard[] = [] as VideoCard[]
+	const recommendCards: VideoCard[] = [] as VideoCard[]
+	const hotCards: VideoCard[] = [] as VideoCard[]
 	// 三路并行灌池；不用 Promise.all（UTS 兼容性不稳）
 	let left = 3
 	await new Promise<void>((resolve) => {
@@ -175,12 +198,12 @@ export async function fetchHomeSsrRows(): Promise<{ featured: VideoCard[], hot: 
 			if (data != null) {
 				const page = parseCardPage(data!)
 				for (let i = 0; i < page.items.length; i++) {
+					originalCards.push(page.items[i])
 					byId.set(page.items[i].id, page.items[i])
 				}
 			}
 			done()
-		}).catch((e: any) => {
-			console.log('[home-ssr] original fail ' + e)
+		}).catch((_e: any) => {
 			done()
 		})
 		publicGet('/api/ranks/hot').then((res) => {
@@ -188,29 +211,15 @@ export async function fetchHomeSsrRows(): Promise<{ featured: VideoCard[], hot: 
 			if (data != null) {
 				const ranks = parseRanks(data!)
 				for (let i = 0; i < ranks.length; i++) {
-					const r = ranks[i]
-					if (byId.has(r.videoId)) {
-						continue
+					const card = rankToCard(ranks[i])
+					hotCards.push(card)
+					if (!byId.has(card.id)) {
+						byId.set(card.id, card)
 					}
-					byId.set(r.videoId, {
-						id: r.videoId,
-						title: r.title,
-						cover: r.cover,
-						score: r.score,
-						hot: r.metricValue,
-						episodeCount: r.episodeCount,
-						isFinished: r.isFinished,
-						tags: r.tags,
-						desc: '',
-						badge: r.rank > 0 && r.rank <= 3 ? ('TOP' + r.rank) : '',
-						durationSec: 0,
-						cateId: ''
-					} as VideoCard)
 				}
 			}
 			done()
-		}).catch((e: any) => {
-			console.log('[home-ssr] ranks fail ' + e)
+		}).catch((_e: any) => {
 			done()
 		})
 		publicGet('/api/home/recommends?page=1').then((res) => {
@@ -219,19 +228,26 @@ export async function fetchHomeSsrRows(): Promise<{ featured: VideoCard[], hot: 
 				const page = parseCardPage(data!)
 				for (let i = 0; i < page.items.length; i++) {
 					const c = page.items[i]
+					recommendCards.push(c)
 					if (!byId.has(c.id)) {
 						byId.set(c.id, c)
 					}
 				}
 			}
 			done()
-		}).catch((e: any) => {
-			console.log('[home-ssr] recommends fail ' + e)
+		}).catch((_e: any) => {
 			done()
 		})
 	})
-	const featured = await resolveCardsByIds(featuredIds, byId, 'featured')
-	const hot = await resolveCardsByIds(hotIds, byId, 'home-hot')
+	let featured = featuredIds.length > 0 ? await resolveCardsByIds(featuredIds, byId, 'featured') : [] as VideoCard[]
+	let hot = hotIds.length > 0 ? await resolveCardsByIds(hotIds, byId, 'home-hot') : [] as VideoCard[]
+	// 官网 HTML 改版或拉取失败时，退回独立接口，避免首页两行空白
+	if (featured.length == 0) {
+		featured = recommendCards.length > 0 ? takeCards(recommendCards, 12) : takeCards(originalCards, 12)
+	}
+	if (hot.length == 0) {
+		hot = hotCards
+	}
 	return { featured: featured, hot: hot }
 }
 

@@ -393,12 +393,10 @@ async function refreshRemoteEndpoints(): Promise<string[]> {
 	for (let i = 0; i < urls.length; i++) {
 		const got = await plainFetchGoHomeUrl(urls[i])
 		if (got.length > 0) {
-			console.log('[endpoint] routes ' + got.length + ' from ' + urls[i])
 			saveRemoteEndpoints(got)
 			return got
 		}
 	}
-	console.log('[endpoint] relay miss, use cache')
 	return loadCachedRemoteEndpoints()
 }
 
@@ -616,8 +614,6 @@ async function runProbe(): Promise<string> {
 				}
 				finished++
 				collected.push(r)
-				const tag = r.ok ? ('' + r.ms + 'ms') : 'fail'
-				console.log('[endpoint] ' + r.url + ' → ' + tag)
 				if (r.ok && r.ms < bestMs) {
 					bestMs = r.ms
 					bestUrl = r.url
@@ -627,7 +623,6 @@ async function runProbe(): Promise<string> {
 						earlyApplied = true
 						trySetContentLine(bestUrl)
 						probeEarlyReady = true
-						console.log('[endpoint] early ' + bestUrl + ' (' + bestMs + 'ms)')
 					} else {
 						// 业务已开跑则冻结，避免中途换线清 session
 						trySetContentLine(bestUrl)
@@ -655,7 +650,6 @@ async function runProbe(): Promise<string> {
 	lastLatencies = buildLatencyList(collected)
 
 	if (!anyOk) {
-		console.log('[endpoint] all failed, keep ' + bestUrl)
 		probeDone = true
 		probeEarlyReady = true
 		markProbeCached()
@@ -670,15 +664,8 @@ async function runProbe(): Promise<string> {
 		return bestUrl
 	}
 
-	if (lineLockedForContent) {
-		console.log('[endpoint] locked keep ' + getHgBaseUrl() + ' (best was ' + bestUrl + ' ' + bestMs + 'ms)')
-	} else {
-		const changed = trySetContentLine(bestUrl)
-		if (changed) {
-			console.log('[endpoint] selected ' + bestUrl + ' (' + bestMs + 'ms)')
-		} else {
-			console.log('[endpoint] keep ' + bestUrl + ' (' + bestMs + 'ms)')
-		}
+	if (!lineLockedForContent) {
+		trySetContentLine(bestUrl)
 	}
 	lastLatencies = buildLatencyList(collected)
 	probeDone = true
@@ -711,8 +698,7 @@ export function selectFastestEndpoint(): Promise<string> {
 	if (probePromise != null) {
 		return probePromise!
 	}
-	probePromise = runProbe().catch((e): string => {
-		console.log('[endpoint] probe error ' + e)
+	probePromise = runProbe().catch((_e): string => {
 		probeDone = true
 		probeEarlyReady = true
 		markProbeCached()

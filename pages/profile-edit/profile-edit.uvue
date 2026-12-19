@@ -3,9 +3,9 @@
 	<scroll-view class="page" direction="vertical">
 	<!-- #endif -->
 		<view class="page-inner">
-			<input class="input" type="text" :value="nickname" placeholder="昵称" placeholder-style="color:var(--hg-text-4)" @input="onNick" />
-			<input class="input" type="text" :value="sign" placeholder="签名" placeholder-style="color:var(--hg-text-4)" @input="onSign" />
-			<textarea class="area" :value="desc" placeholder="简介" placeholder-style="color:var(--hg-text-4)" @input="onDesc"></textarea>
+			<input class="input" type="text" :value="nickname" placeholder="昵称" aria-label="昵称" placeholder-style="color:var(--hg-text-4)" @input="onNick" />
+			<input class="input" type="text" :value="sign" placeholder="签名" aria-label="签名" placeholder-style="color:var(--hg-text-4)" @input="onSign" />
+			<textarea class="area" :value="desc" placeholder="简介" aria-label="简介" placeholder-style="color:var(--hg-text-4)" @input="onDesc"></textarea>
 			<view class="btn" @click="save">
 				<text class="btn-text">{{busy ? '保存中…' : '保存资料'}}</text>
 			</view>

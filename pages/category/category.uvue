@@ -205,7 +205,6 @@
 		}).catch((e) => {
 			errorText.value = '分类加载失败'
 			loading.value = false
-			console.log('[category] fail ' + e)
 		})
 	}
 
