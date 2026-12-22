@@ -6,7 +6,7 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 [![Downloads](https://img.shields.io/github/downloads/bei123/Huangguo-Short-Drama-App/total?style=flat-square&logo=github)](https://github.com/bei123/Huangguo-Short-Drama-App/releases)
 [![License](https://img.shields.io/github/license/bei123/Huangguo-Short-Drama-App?style=flat-square)](LICENSE)
 
-[下载](#下载) · [功能](#功能) · [从源码运行](#从源码运行) · [相关](#相关)
+[下载](#下载) · [截图](#截图) · [功能](#功能) · [从源码运行](#从源码运行) · [相关](#相关)
 
 ## 下载
 
@@ -18,6 +18,17 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 | `HGV7a.apk` | armeabi-v7a | 较老的 32 位机型 |
 
 两个包功能一样。若提示签名冲突，先卸掉旧包再装。
+
+## 截图
+
+模拟器实机运行画面。
+
+<p align="center">
+  <img src="docs/screenshots/showcase.png" alt="首页、刷短剧、详情" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/showcase-more.png" alt="发现、搜索、我的" />
+</p>
 
 ## 功能
 
