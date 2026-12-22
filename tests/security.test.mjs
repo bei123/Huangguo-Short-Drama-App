@@ -111,7 +111,12 @@ test('详情选集只把明确的锁定标记当成锁定', async () => {
     fetchVideoDetail: async () => null, fetchRelated: async () => [],
     collectVideo: noop, likeVideo: noop, rateVideo: noop, fetchMe: async () => null,
     progressOwner: () => 'g', loadPlayProgress: () => 0, savePlayProgress: noop, clearPlayProgress: noop,
-    HG_REFERER: '', probeVideoSize: noop
+    HG_REFERER: '', probeVideoSize: noop,
+    DetailPlayState: class { constructor() { this.playRequest = 0 } nextRequest() { this.playRequest++; return this.playRequest } isCurrent(request) { return request == this.playRequest } dispose() { this.playRequest++ } async playEpisode(host, videoId, ep, prefetch) { const request = this.nextRequest(); host.onPrepare(ep); try { let info = prefetch != null ? await prefetch : null; if (info == null) info = await host.fetchPlayback(videoId, ep); if (info == null) return; host.onReady(ep, info) } catch (_) { host.onFail() } finally { host.onFinally(request) } } },
+    acceptsDetailPlayerEvent: () => true, inferOrientFromStream: noop, probeDetailOrient: noop,
+    haptic: noop, requireLogin: () => false, touchPageX: () => 0, ratioFromPageX: () => 0, ratioFromTrack: () => 0,
+    seekPreviewLeft: () => 0, previewLeftOf: () => 0, clearLiveSeekTimer: () => 0, clearSeekTimer: () => 0,
+    SPEED_FAST: 2, SPEED_NORMAL: 1
   })
   page.videoId.value = '42'
   page.onEpisodeSelect('2,1')
@@ -258,7 +263,7 @@ test('下载后的安装包必须同时匹配大小和 SHA-256 才安装', () =>
 })
 
 function homeRuntime({ html, htmlFail = false, recommends = [card(11, 'feat')], originals = [card(33, 'orig')] } = {}) {
-  return load('common/api/content.uts', 'fetchHomeSsrRows,parseHomeFeaturedIds,parseHomeHotIds', {
+  return load('common/api/ssr-home.uts', 'fetchHomeSsrRows,parseHomeFeaturedIds,parseHomeHotIds', {
     UTSJSONObject,
     ...parse,
     getHgBaseUrl: () => 'https://example.test',

@@ -14,10 +14,12 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `GET /health` | 探活 |
-| `GET /go-home` | 透传上游 `/api/site/go-home` JSON |
+| `GET /health` | 探活，只返回服务名 |
+| `GET /go-home` | 上游 JSON，但 `permanent` 去掉发布页 |
 | `GET /api/site/go-home` | 同上（兼容 App 拼路径） |
 | `GET /routes` | 精简版：`{endpoints:["https://…"]}`（**App 实际用这个**） |
+
+名单接口会拦截空 UA 和 curl / wget / Python 采集客户端，并按 IP 限流（默认每分钟 30 次）。健康检查不拦 UA。App 使用本机 WebView UA，不受影响。
 
 ## 当前线上
 
@@ -97,8 +99,9 @@ Published hg-gohome-relay
 ### 3. 验证
 
 - `…/health` → JSON  
-- `…/routes` → `{endpoints:[…]}`  
-- `…/go-home` → 官方完整线路 JSON  
+- 用浏览器打开 `…/routes` → `{endpoints:[…]}`  
+- 用浏览器打开 `…/go-home` → 过滤发布页后的线路 JSON  
+- `curl` 直接拉 `/routes` 会返回 403  
 
 ### 4. 写入 App
 
@@ -110,14 +113,9 @@ export const HG_ROUTE_RELAYS: string[] = [
 
 重新打包后生效。
 
-### 网页控制台创建（不想用命令行时）
+### 网页控制台创建
 
-1. Cloudflare 控制台 → **Workers & Pages** → **Create** → **Create Worker**  
-2. 名称填 `hg-gohome-relay` → Deploy  
-3. **Edit code**，粘贴本目录 `cloudflare-worker.js` → **Deploy**  
-4. 访问 `…/routes` 验证  
-
-（控制台方式可忽略 `wrangler.toml`。）
+Worker 入口会引用同目录的 `guard.mjs`，控制台只粘贴 `cloudflare-worker.js` 会部署失败。请用上面的 `npx wrangler deploy`，一次带上这两个文件。
 
 ## App 行为
 

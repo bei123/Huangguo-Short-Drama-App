@@ -83,7 +83,7 @@
 <script setup lang="uts">
 	import { fetchPostDetail, likePost, collectPost, visitPost, parsePostContent } from '../../common/api/posts.uts'
 	import { PostDetail, PostContentBlock } from '../../common/models/extra.uts'
-	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { isLoggedIn, requireLogin } from '../../common/auth/session.uts'
 	import { loadDecryptedCover } from '../../common/crypto/image.uts'
 	import { DUR_PREVIEW, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 
@@ -228,14 +228,6 @@
 			uni.hideLoading()
 			previewBusy = false
 		}
-	}
-
-	function requireLogin(): boolean {
-		if (isLoggedIn()) {
-			return true
-		}
-		uni.navigateTo({ url: '/pages/login/login' })
-		return false
 	}
 
 	async function load() {

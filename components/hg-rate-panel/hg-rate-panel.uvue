@@ -1,0 +1,82 @@
+<template>
+	<view v-if="visible" class="rate-panel" :class="animOn ? 'rate-panel-on' : ''">
+		<text class="rate-hint">轻点选择评分</text>
+		<view class="rate-stars">
+			<text
+				v-for="s in stars"
+				:key="s"
+				class="rate-star"
+				:class="s <= pendingScore ? 'rate-star-on' : ''"
+				@click="onPick(s)"
+			>★</text>
+		</view>
+		<view class="rate-actions">
+			<text class="rate-cancel" @click="onCancel">取消</text>
+			<view class="rate-ok" @click="onSubmit">
+				<text class="rate-ok-text">提交</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	const props = defineProps({
+		visible: { type: Boolean, default: false },
+		animOn: { type: Boolean, default: false },
+		pendingScore: { type: Number, default: 5 }
+	})
+	const emit = defineEmits(['pick', 'cancel', 'submit'])
+	const stars = [1, 2, 3, 4, 5]
+
+	function onPick(score: number) {
+		emit('pick', '' + score)
+	}
+
+	function onCancel() {
+		emit('cancel')
+	}
+
+	function onSubmit() {
+		emit('submit')
+	}
+</script>
+
+<style>
+	.rate-panel {
+		margin-top: 10px;
+		padding: 14px;
+		background-color: var(--hg-surface);
+		border-radius: 12px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: var(--hg-border);
+		opacity: 0;
+		transform: translateY(-6px);
+		transition-property: all;
+		transition-duration: 220ms;
+		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.rate-panel-on {
+		opacity: 1;
+		transform: translateY(0px);
+	}
+	.rate-hint { color: var(--hg-text-3); font-size: 12px; margin-bottom: 12px; }
+	.rate-stars { flex-direction: row; justify-content: space-between; padding: 0 12px; }
+	.rate-star { color: var(--hg-border); font-size: 30px; }
+	.rate-star-on { color: var(--hg-gold); }
+	.rate-actions {
+		flex-direction: row; justify-content: flex-end;
+		margin-top: 16px; align-items: center;
+	}
+	.rate-cancel { color: var(--hg-text-3); font-size: 14px; margin-right: 16px; padding: 8px; }
+	.rate-ok {
+		height: 44px;
+		padding-left: 20px;
+		padding-right: 20px;
+		background-color: var(--hg-gold);
+		border-radius: 10px;
+		align-items: center;
+		justify-content: center;
+	}
+	.rate-ok-text { color: var(--hg-on-gold); font-size: 14px; font-weight: bold; }
+</style>

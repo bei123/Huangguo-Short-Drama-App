@@ -111,46 +111,12 @@
 		</scroll-view>
 		<!-- #endif -->
 
-		<!-- 半屏线路面板 -->
-		<view v-if="lineSheetOpen" class="sheet-mask" :style="sheetMaskStyle" @click="closeLineSheet">
-			<view class="sheet" :style="sheetLiveStyle" @click.stop="noop">
-				<view class="sheet-handle-wrap">
-					<view class="sheet-handle"></view>
-				</view>
-				<view class="sheet-top">
-					<view class="sheet-titles">
-						<text class="sheet-title">切换线路</text>
-						<text class="sheet-sub">点选线路 · 延迟越低越快</text>
-					</view>
-					<text class="sheet-action" @click="refreshLines">{{lineMeasuring ? '测速中…' : '重新测速'}}</text>
-				</view>
-				<!-- #ifdef APP -->
-				<scroll-view class="sheet-scroll" direction="vertical">
-				<!-- #endif -->
-					<view class="sheet-list" :style="sheetListPadStyle">
-						<view
-							v-for="(item, idx) in lines"
-							:key="item.url"
-							class="line-item"
-							:class="lineItemClass(item, idx)"
-							hover-class="line-item-hover"
-							@click="pickLine(item)"
-						>
-							<view class="line-item-left">
-								<text class="line-host" max-lines="1">{{item.host}}</text>
-								<text v-if="item.selected" class="line-tag">使用中</text>
-							</view>
-							<text class="line-ms" :class="latencyClass(item)">{{latencyText(item)}}</text>
-						</view>
-						<view v-if="lines.length == 0" class="line-empty">
-							<text class="line-empty-text">{{lineMeasuring ? '正在测速…' : '暂无数据，请重新测速'}}</text>
-						</view>
-					</view>
-				<!-- #ifdef APP -->
-				</scroll-view>
-				<!-- #endif -->
-			</view>
-		</view>
+		<hg-line-sheet
+			:open="lineSheetOpen"
+			:layout-tick="lineLayoutTick"
+			@closed="onLineSheetClosed"
+			@changed="syncLinesFromCache"
+		></hg-line-sheet>
 	</view>
 </template>
 
@@ -159,22 +125,18 @@
 	import { fetchMe, logout } from '../../common/api/account.uts'
 	import { fetchUnreadCount, prefetchMyHistory } from '../../common/api/interact.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
-	import { getWindowHeight, getSafeBottom, refreshLayout, pagePadBottomStyle } from '../../common/ui/layout.uts'
+	import { refreshLayout, pagePadBottomStyle } from '../../common/ui/layout.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { getHgBaseUrl } from '../../common/http/config.uts'
 	import {
 		EndpointLatency,
 		ensureEndpointReady,
 		getLastLatencies,
-		hostOf,
-		measureAllEndpoints,
-		switchToEndpoint
+		hostOf
 	} from '../../common/http/endpoint-probe.uts'
-	import { EASE_DRAWER, EASE_OUT, DUR_SHEET_IN, DUR_SHEET_OUT, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
 	import { checkAppUpdate, getDisplayAppVersionLabel, hasAppUpdate, onAppUpdateFlagChange } from '../../common/app/update.uts'
 	import {
 		AppThemePref,
-		colorMask,
 		currentThemeLabel,
 		onThemeChange,
 		setThemePref
@@ -242,46 +204,16 @@
 	})
 
 	const lines = ref<EndpointLatency[]>([] as EndpointLatency[])
-	const lineMeasuring = ref(false)
 	const lineSheetOpen = ref(false)
-	const lineSheetAnimOn = ref(false)
-	let lineSheetClosing = false
-	let lineSheetTimer: number = 0
-	let lineSheetTransMs = 0
-	let lineSheetMaskAlpha = 0.0
+	const lineLayoutTick = ref(0)
 	const currentHost = ref(hostOf(getHgBaseUrl()))
-	// 打开时隐藏原生 Tab，面板贴底；底距只留手势条
-	const sheetH = ref(Math.floor(getWindowHeight() * 0.55))
-	const sheetSafeBot = ref(Math.max(16, getSafeBottom()))
-	const sheetStyle = ref('height:' + sheetH.value + 'px;margin-bottom:0px')
-	const sheetLiveStyle = ref(sheetStyle.value)
-	const sheetMaskStyle = ref('opacity:0;background-color:' + colorMask())
-	const sheetListPadStyle = ref('padding-bottom:' + (sheetSafeBot.value + 8) + 'px')
-
-	function refreshLineSheetStyles() {
-		const ease = lineSheetTransMs > 0 ? EASE_DRAWER : 'linear'
-		let sheet = sheetStyle.value
-		sheet += ';transition-property:transform;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + ease + ';'
-		if (!lineSheetAnimOn.value) {
-			sheet += 'transform:translate(0px,' + sheetH.value + 'px);'
-		} else {
-			sheet += 'transform:translate(0px,0px);'
-		}
-		sheetLiveStyle.value = sheet
-		const maskEase = lineSheetTransMs > 0 ? EASE_OUT : 'linear'
-		sheetMaskStyle.value = 'opacity:' + lineSheetMaskAlpha.toFixed(2) + ';background-color:' + colorMask() + ';transition-property:opacity;transition-duration:' + lineSheetTransMs + 'ms;transition-timing-function:' + maskEase + ';'
-	}
 
 	function syncLayoutStyles() {
 		refreshLayout()
 		refreshTypeScale()
 		pagePadStyle.value = pagePadBottomStyle(16, 16)
 		nameFontStyle.value = fontStyle(20)
-		sheetH.value = Math.floor(getWindowHeight() * 0.55)
-		sheetSafeBot.value = Math.max(16, getSafeBottom())
-		sheetStyle.value = 'height:' + sheetH.value + 'px;margin-bottom:0px'
-		refreshLineSheetStyles()
-		sheetListPadStyle.value = 'padding-bottom:' + (sheetSafeBot.value + 8) + 'px'
+		lineLayoutTick.value = lineLayoutTick.value + 1
 	}
 
 	const currentLatencyMs = computed((): number => {
@@ -309,151 +241,45 @@
 		return 'line-ms-slow'
 	})
 
-	function noop() { }
-
-	function latencyText(item: EndpointLatency): string {
-		if (!item.ok) {
-			return '超时'
-		}
-		return item.ms + 'ms'
-	}
-
-	function latencyClass(item: EndpointLatency): string {
-		if (!item.ok) {
-			return 'line-ms-bad'
-		}
-		if (item.ms <= 300) {
-			return 'line-ms-good'
-		}
-		if (item.ms <= 800) {
-			return 'line-ms-mid'
-		}
-		return 'line-ms-slow'
-	}
-
-	function lineItemClass(item: EndpointLatency, idx: number): string {
-		let c = ''
-		if (item.selected) {
-			c += 'line-item-on'
-		}
-		if (idx == lines.value.length - 1) {
-			if (c.length > 0) {
-				c += ' '
-			}
-			c += 'line-item-last'
-		}
-		return c
-	}
-
 	function syncLinesFromCache() {
 		const cached = getLastLatencies()
 		if (cached.length > 0) {
-			lines.value = cached
+			// 拷贝一份，避免和测速缓存共用同一数组后计算属性不刷新
+			const next: EndpointLatency[] = [] as EndpointLatency[]
+			for (let i = 0; i < cached.length; i++) {
+				const it = cached[i]
+				next.push({
+					url: it.url,
+					host: it.host,
+					ms: it.ms,
+					ok: it.ok,
+					selected: it.selected
+				} as EndpointLatency)
+			}
+			lines.value = next
 		}
 		currentHost.value = hostOf(getHgBaseUrl())
 	}
 
 	function openLineSheet() {
-		if (lineSheetClosing) {
+		if (lineSheetOpen.value) {
 			return
 		}
-		clearTimer(lineSheetTimer)
-		lineSheetTimer = 0
-		lineSheetClosing = false
-		lineSheetTransMs = 0
-		lineSheetMaskAlpha = 0
-		lineSheetAnimOn.value = false
 		lineSheetOpen.value = true
-		refreshLineSheetStyles()
 		try {
 			uninstallLiquidTabBar()
 		} catch (_) { }
 		syncLinesFromCache()
-		if (lines.value.length == 0) {
-			refreshLines()
-		}
-		lineSheetTimer = afterFrame(() => {
-			lineSheetTransMs = DUR_SHEET_IN
-			lineSheetMaskAlpha = 1
-			lineSheetAnimOn.value = true
-			refreshLineSheetStyles()
-			lineSheetTimer = 0
-		})
 	}
 
-	function finishCloseLineSheet() {
-		clearTimer(lineSheetTimer)
-		lineSheetTimer = 0
+	function onLineSheetClosed() {
 		const wasOpen = lineSheetOpen.value
 		lineSheetOpen.value = false
-		lineSheetAnimOn.value = false
-		lineSheetClosing = false
-		lineSheetTransMs = 0
-		lineSheetMaskAlpha = 0
-		refreshLineSheetStyles()
 		if (wasOpen) {
 			try {
 				syncLiquidTabIndex('/pages/mine/mine')
 			} catch (_) { }
 		}
-	}
-
-	function closeLineSheet() {
-		if (!lineSheetOpen.value || lineSheetClosing) {
-			return
-		}
-		lineSheetClosing = true
-		lineSheetTransMs = DUR_SHEET_OUT
-		lineSheetMaskAlpha = 0
-		lineSheetAnimOn.value = false
-		refreshLineSheetStyles()
-		clearTimer(lineSheetTimer)
-		lineSheetTimer = afterMs(DUR_SHEET_OUT, () => {
-			finishCloseLineSheet()
-		})
-	}
-
-	async function refreshLines() {
-		if (lineMeasuring.value) {
-			return
-		}
-		lineMeasuring.value = true
-		try {
-			const list = await measureAllEndpoints()
-			lines.value = list
-			currentHost.value = hostOf(getHgBaseUrl())
-		} catch (_) {
-			uni.showToast({ title: '测速失败', icon: 'none' })
-		} finally {
-			lineMeasuring.value = false
-		}
-	}
-
-	function pickLine(item: EndpointLatency) {
-		if (!item.ok) {
-			uni.showToast({ title: '该线路不可用', icon: 'none' })
-			return
-		}
-		if (item.selected) {
-			uni.showToast({ title: '已在使用', icon: 'none' })
-			return
-		}
-		switchToEndpoint(item.url)
-		currentHost.value = item.host
-		const next: EndpointLatency[] = [] as EndpointLatency[]
-		for (let i = 0; i < lines.value.length; i++) {
-			const it = lines.value[i]
-			next.push({
-				url: it.url,
-				host: it.host,
-				ms: it.ms,
-				ok: it.ok,
-				selected: it.url == item.url
-			} as EndpointLatency)
-		}
-		lines.value = next
-		uni.showToast({ title: '已切换 ' + item.host, icon: 'none' })
-		closeLineSheet()
 	}
 
 	function applyUser(u: HgUser | null) {
@@ -583,7 +409,9 @@
 
 	onUnload(() => {
 		unsubscribeUpdate()
-		clearTimer(lineSheetTimer)
+		if (lineSheetOpen.value) {
+			onLineSheetClosed()
+		}
 	})
 
 	onShow(() => {
@@ -712,107 +540,6 @@
 		font-size: 12px;
 		font-weight: bold;
 	}
-	.sheet-mask {
-		position: absolute;
-		left: 0;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		background-color: rgba(0, 0, 0, 0.55);
-		justify-content: flex-end;
-		z-index: 100;
-	}
-	.sheet {
-		background-color: var(--hg-surface);
-		border-top-left-radius: 18px;
-		border-top-right-radius: 18px;
-		border-width: 1px;
-		border-style: solid;
-		border-color: var(--hg-border);
-		overflow: hidden;
-	}
-	.sheet-handle-wrap {
-		align-items: center;
-		padding-top: 10px;
-		padding-bottom: 4px;
-	}
-	.sheet-handle {
-		width: 36px;
-		height: 4px;
-		border-radius: 2px;
-		background-color: var(--hg-border);
-	}
-	.sheet-top {
-		flex-direction: row;
-		align-items: center;
-		justify-content: space-between;
-		padding: 8px 16px 12px 16px;
-	}
-	.sheet-titles {
-		flex: 1;
-	}
-	.sheet-title {
-		color: var(--hg-text);
-		font-size: 17px;
-		font-weight: bold;
-	}
-	.sheet-sub {
-		margin-top: 4px;
-		color: var(--hg-text-3);
-		font-size: 12px;
-	}
-	.sheet-action {
-		color: var(--hg-gold);
-		font-size: 13px;
-		padding: 8px 12px;
-		background-color: var(--hg-chip-soft);
-		border-radius: 8px;
-	}
-	.sheet-scroll {
-		flex: 1;
-	}
-	.line-item {
-		flex-direction: row;
-		align-items: center;
-		justify-content: space-between;
-		padding: 14px 16px;
-		border-bottom-width: 1px;
-		border-bottom-style: solid;
-		border-bottom-color: var(--hg-border);
-	}
-	.line-item-last {
-		border-bottom-width: 0;
-	}
-	.line-item-on {
-		background-color: var(--hg-chip-soft);
-	}
-	.line-item-hover {
-		background-color: var(--hg-surface-2);
-	}
-	.line-item-left {
-		flex-direction: row;
-		align-items: center;
-		flex: 1;
-		margin-right: 10px;
-	}
-	.line-host {
-		color: var(--hg-text);
-		font-size: 13px;
-		text-overflow: ellipsis;
-		flex-shrink: 1;
-	}
-	.line-tag {
-		margin-left: 8px;
-		color: var(--hg-on-gold);
-		font-size: 10px;
-		background-color: var(--hg-gold);
-		padding: 2px 6px;
-		border-radius: 4px;
-	}
-	.line-ms {
-		font-size: 13px;
-		font-weight: bold;
-	}
 	.line-ms-good {
 		color: #5FCB9A;
 	}
@@ -821,17 +548,6 @@
 	}
 	.line-ms-slow {
 		color: var(--hg-danger);
-	}
-	.line-ms-bad {
-		color: var(--hg-danger);
-	}
-	.line-empty {
-		padding: 28px;
-		align-items: center;
-	}
-	.line-empty-text {
-		color: var(--hg-text-3);
-		font-size: 13px;
 	}
 	.menu {
 		background-color: var(--hg-surface);

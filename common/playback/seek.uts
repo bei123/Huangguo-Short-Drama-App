@@ -1,0 +1,69 @@
+import { clampSeekRatio } from './controls.uts'
+
+export const SPEED_FAST = 2.0
+export const SPEED_NORMAL = 1.0
+
+export function haptic(kind: string): void {
+	try {
+		uni.vibrateShort({ type: kind })
+	} catch (_) { }
+}
+
+export function touchPageX(e: UniTouchEvent): number {
+	try {
+		if (e.touches.length > 0) {
+			return e.touches[0].pageX
+		}
+	} catch (_) { }
+	try {
+		if (e.changedTouches.length > 0) {
+			return e.changedTouches[0].pageX
+		}
+	} catch (_) { }
+	return 0
+}
+
+export function touchPageY(e: UniTouchEvent): number {
+	try {
+		if (e.touches.length > 0) {
+			return e.touches[0].pageY
+		}
+	} catch (_) { }
+	try {
+		if (e.changedTouches.length > 0) {
+			return e.changedTouches[0].pageY
+		}
+	} catch (_) { }
+	return 0
+}
+
+export function ratioFromPageX(pageX: number, pad: number, width: number): number {
+	const w = width - pad * 2
+	if (w <= 0) {
+		return 0
+	}
+	return clampSeekRatio((pageX - pad) / w)
+}
+
+export function seekPreviewLeft(ratio: number, pad: number, width: number, previewW: number): number {
+	const trackW = width - pad * 2
+	let left = pad + ratio * trackW - previewW / 2
+	const minL = pad
+	const maxL = width - pad - previewW
+	if (left < minL) {
+		left = minL
+	}
+	if (left > maxL) {
+		left = maxL
+	}
+	return left
+}
+
+export function clearLiveSeekTimer(timer: number): number {
+	if (timer != 0) {
+		try {
+			clearTimeout(timer)
+		} catch (_) { }
+	}
+	return 0
+}

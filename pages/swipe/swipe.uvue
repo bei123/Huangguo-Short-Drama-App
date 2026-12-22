@@ -186,8 +186,16 @@
 	import { fetchPlayback, fetchVideoDetail } from '../../common/api/huangguo.uts'
 	import { likeVideo, collectVideo, syncHistory, visitVideo } from '../../common/api/interact.uts'
 	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
-	import { SwipeItem, cardToItem, episodeToItem, shuffleItems, fetchRandomFeed, pendingIndex } from '../../common/playback/swipe-feed.uts'
-	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { SwipeItem, cardToItem, episodeToItem, shuffleItems, fetchRandomFeed } from '../../common/playback/swipe-feed.uts'
+	import {
+		SwipePlayState, SwipePlayHost, cloneSwipeItem, swipePlayerId as swipeIdOf
+	} from '../../common/playback/swipe-player.uts'
+	import {
+		haptic, touchPageX, touchPageY, ratioFromPageX as ratioFromTrack,
+		seekPreviewLeft as previewLeftOf, clearLiveSeekTimer as clearSeekTimer,
+		SPEED_FAST, SPEED_NORMAL
+	} from '../../common/playback/seek.uts'
+	import { isLoggedIn, requireLogin } from '../../common/auth/session.uts'
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, refreshLayout } from '../../common/ui/layout.uts'
@@ -256,17 +264,9 @@
 	const warmNext = ref(false)
 	const starting = ref(false)
 	const hasProgress = ref(false)
-	let startupTimer = 0
-	let startupEpoch = 0
-	let stableSince = 0
-	let prefetchDepth = 2
-	let networkDepth = 2
 	let networkListener = -1
 	let networkEpoch = 0
-	let stalledAt = 0
-	let healthyAt = 0
 	let renewTimer = 0
-	let renewing = 0
 	let feedSnapshot: SwipeItem[] = [] as SwipeItem[]
 	let feedCurrent = 0
 	let feedPage = 1
@@ -309,7 +309,6 @@
 	/** 当前 Tab 是否可见；切走时卸掉 video，彻底停声 */
 	const pageVisible = ref(true)
 	const playbackTimers = new PlaybackTimers()
-	let requestSerial = 0
 	let listEpoch = 0
 	let openingSeries = false
 	let recorded = ''
@@ -331,8 +330,7 @@
 	let gestureLastX = 0
 	let gestureLastY = 0
 	const GESTURE_MOVE_CANCEL = 22
-	const SPEED_FAST = 2.0
-	const SPEED_NORMAL = 1.0
+	const playState = new SwipePlayState()
 
 	const playCurrent = ref(0)
 	/** 进度条用节流后的值，避免 timeupdate 狂刷布局 */
@@ -397,70 +395,25 @@
 		const ratio = clampSeekRatio(r)
 		seekUiRatio.value = ratio
 		seekRatio.value = ratio
-		const trackW = winW.value - PROG_PAD * 2
-		let left = PROG_PAD + ratio * trackW - PREVIEW_W / 2
-		const minL = PROG_PAD
-		const maxL = winW.value - PROG_PAD - PREVIEW_W
-		if (left < minL) {
-			left = minL
-		}
-		if (left > maxL) {
-			left = maxL
-		}
-		seekPreviewLeft.value = left
+		seekPreviewLeft.value = previewLeftOf(ratio, PROG_PAD, winW.value, PREVIEW_W)
 		seekPreviewTimeText.value = formatTime(ratio * playDuration.value)
 	}
 
 	function ratioFromPageX(pageX: number): number {
-		const left = PROG_PAD
-		const w = winW.value - PROG_PAD * 2
-		if (w <= 0) {
-			return 0
-		}
-		let r = (pageX - left) / w
-		if (r < 0) {
-			r = 0
-		}
-		if (r > 1) {
-			r = 1
-		}
-		return r
-	}
-
-	function touchPageX(e: UniTouchEvent): number {
-		try {
-			if (e.touches.length > 0) {
-				return e.touches[0].pageX
-			}
-		} catch (_) { }
-		try {
-			if (e.changedTouches.length > 0) {
-				return e.changedTouches[0].pageX
-			}
-		} catch (_) { }
-		return 0
+		return ratioFromTrack(pageX, PROG_PAD, winW.value)
 	}
 
 	function clearLiveSeekTimer() {
-		if (liveSeekTimer != 0) {
-			try {
-				clearTimeout(liveSeekTimer)
-			} catch (_) { }
-			liveSeekTimer = 0
-		}
+		liveSeekTimer = clearSeekTimer(liveSeekTimer)
 	}
 
 	function swipePlayerId(idx: number): string {
-		if (idx < 0 || idx >= items.value.length) { return '' }
-		return 'swipeVideo' + items.value[idx].requestId.toString()
+		return swipeIdOf(items.value, idx)
 	}
 
 	function acceptsSwipeEvent(idx: number, e: UniEvent): boolean {
-		if (!pageVisible.value || idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) {
-			return false
-		}
 		const id = e.currentTarget?.id ?? ''
-		return id.length == 0 || id == swipePlayerId(idx)
+		return playState.acceptsSwipeEvent(idx, id)
 	}
 
 	function onProgStart(e: UniTouchEvent) {
@@ -518,10 +471,7 @@
 
 	function resetProgress() {
 		hasProgress.value = false
-		stalledAt = 0
-		healthyAt = 0
-		prefetchDepth = networkDepth
-		preloadNext.value = networkDepth > 0
+		playState.resetStallBudget()
 		clearLiveSeekTimer()
 		pendingSeekT = -1
 		playCurrent.value = 0
@@ -531,14 +481,6 @@
 		seeking.value = false
 		seekRatio.value = 0
 		lastUiProgMs = 0
-	}
-
-	function haptic(kind: string) {
-		try {
-			uni.vibrateShort({
-				type: kind
-			})
-		} catch (_) { }
 	}
 
 	/** Fisher–Yates 打乱，避免每次同一顺序 */
@@ -585,22 +527,7 @@
 		if (idx < 0 || idx >= items.value.length) {
 			return
 		}
-		const src = items.value[idx]
-		const next: SwipeItem = {
-			id: src.id,
-			title: src.title,
-			cover: src.cover,
-			score: src.score,
-			episodeCount: src.episodeCount,
-			ep: src.ep,
-			playUrl: src.playUrl,
-			expiresAt: src.expiresAt, freshUrl: src.freshUrl, freshUntil: src.freshUntil,
-			playLoading: src.playLoading,
-			requestId: src.requestId,
-			playError: src.playError,
-			liked: src.liked,
-			collected: src.collected
-		} as SwipeItem
+		const next = cloneSwipeItem(items.value[idx])
 		mut(next)
 		items.value[idx] = next
 	}
@@ -615,40 +542,44 @@
 		settleTimer = 0
 		settling.value = false
 	}
+
+	playState.bind({
+		getItems: (): SwipeItem[] => items.value,
+		patchItem: (idx: number, mut: (it: SwipeItem) => void) => { patchItem(idx, mut) },
+		getCurrent: (): number => current.value,
+		isPageVisible: (): boolean => pageVisible.value,
+		isPaused: (): boolean => paused.value,
+		isSeeking: (): boolean => seeking.value,
+		isSettling: (): boolean => settling.value,
+		isStarting: (): boolean => starting.value,
+		setStarting: (v: boolean) => { starting.value = v },
+		isWarmNext: (): boolean => warmNext.value,
+		setWarmNext: (v: boolean) => { warmNext.value = v },
+		isPreloadNext: (): boolean => preloadNext.value,
+		setPreloadNext: (v: boolean) => { preloadNext.value = v },
+		getRetiringRequest: (): number => retiringRequest.value,
+		getPlayCurrent: (): number => playCurrent.value,
+		setVideoInitialTime: (v: number) => { videoInitialTime.value = v },
+		afterMs: (ms: number, fn: () => void): number => afterMs(ms, fn),
+		clearTimer: (id: number) => { clearTimer(id) },
+		fetchPlayback: (id: string, ep: number, active: () => boolean) => fetchPlayback(id, ep, active)
+	} as SwipePlayHost)
 	function shouldMountVideo(idx: number): boolean {
-		const c = current.value
-		if (idx == c && settling.value) return false
-		if (retiringRequest.value > 0 && idx >= 0 && idx < items.value.length && items.value[idx].requestId == retiringRequest.value) return true
-		return idx == c || (warmNext.value && preloadNext.value && idx == c + 1)
+		return playState.shouldMountVideo(idx)
 	}
 
 	function shouldRenderSlide(idx: number): boolean {
-		const c = current.value
-		return pageVisible.value && idx >= c - 1 && idx <= c + 1
+		return playState.shouldRenderSlide(idx)
 	}
 
 	// 用请求标识隔离原生组件。地址清空时直接移除节点，旧组件不会收到空 src。
 	type MountedPlayer = { id: string, url: string, start: number }
 	function mountedPlayers(idx: number): MountedPlayer[] {
-		const result: MountedPlayer[] = []
-		if (!pageVisible.value || !shouldMountVideo(idx) || idx < 0 || idx >= items.value.length) return result
-		const item = items.value[idx]
-		if (item.playUrl.length > 0 && item.requestId > 0) {
-			result.push({ id: swipePlayerId(idx), url: item.playUrl, start: idx == current.value ? videoInitialTime.value : 0 } as MountedPlayer)
-		}
-		return result
+		return playState.mountedPlayers(idx, videoInitialTime.value)
 	}
 
 	function shouldShowCover(idx: number): boolean {
-		return shouldRenderSlide(idx) && (idx != current.value || !hasProgress.value || items.value[idx].playUrl.length == 0)
-	}
-
-	function requireLogin(): boolean {
-		if (isLoggedIn()) {
-			return true
-		}
-		uni.navigateTo({ url: '/pages/login/login' })
-		return false
+		return playState.shouldShowCover(idx, hasProgress.value)
 	}
 
 	function stopVideoAt(idx: number) {
@@ -674,40 +605,11 @@
 	}
 
 	function cancelStartup() {
-		startupEpoch++
-		clearTimer(startupTimer)
-		startupTimer = 0
-		starting.value = false
+		playState.cancelStartup()
 	}
 
-	// 按请求标识定位，列表裁剪会改变下标。只在进度尚未推进时补播。
 	function startCurrent(idx: number) {
-		if (settling.value) return
-		if (!pageVisible.value || paused.value || idx != current.value || idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) return
-		cancelStartup()
-		const epoch = startupEpoch
-		const id = swipePlayerId(idx)
-		starting.value = true
-		const active = (): boolean => epoch == startupEpoch && pageVisible.value && !paused.value && !seeking.value && swipePlayerId(current.value) == id
-		startupTimer = afterMs(80, () => {
-			if (!active()) return
-			try { uni.createVideoContext(id).play() } catch (_) { }
-			if (!active()) return
-			startupTimer = afterMs(1500, () => {
-				if (!active()) return
-				try { uni.createVideoContext(id).play() } catch (_) { }
-				if (!active()) return
-				startupTimer = afterMs(8500, () => {
-					if (!active()) return
-					cancelStartup()
-					patchItem(current.value, (x) => {
-						x.requestId = 0
-						x.playUrl = ''
-						x.playError = '播放超时'
-					})
-				})
-			})
-		})
+		playState.startCurrent(idx)
 	}
 
 	// 切换数据源时取消旧列表的分页、延迟播放和未完成的地址请求。
@@ -717,8 +619,9 @@
 		lastChangeAt = 0
 		retiringRequest.value = 0
 		warmNext.value = false
-		stableSince = 0
-		listEpoch++
+		playState.stableSince = 0
+		playState.bumpListEpoch()
+		listEpoch = playState.listEpoch
 		loadingMore.value = false
 		playbackTimers.clear()
 		recorded = ''
@@ -733,118 +636,28 @@
 	}
 
 	async function ensurePlay(idx: number) {
-		if (!pageVisible.value || idx < 0 || idx >= items.value.length) { return }
-		const it = items.value[idx]
-		const now = Date.now()
-		if (it.playLoading || it.playError == '本集未解锁') return
-		const expiring = it.expiresAt > 0 && it.expiresAt <= now + 15000
-		if (it.playUrl.length > 0 && !expiring) return
-		if (expiring && it.freshUntil > now + 15000) {
-			patchItem(idx, (x) => {
-				x.playUrl = x.freshUrl
-				x.requestId = ++requestSerial
-				x.expiresAt = x.freshUntil
-				x.freshUrl = ''
-				x.freshUntil = 0
-			})
-			startCurrent(idx)
-			return
-		}
-		const request = ++requestSerial
-		patchItem(idx, (x) => {
-			x.requestId = request
-			x.playUrl = ''
-			x.expiresAt = 0
-			x.freshUrl = ''
-			x.freshUntil = 0
-			x.playLoading = true
-			x.playError = ''
-		})
-		try {
-			const info = await fetchPlayback(it.id, it.ep > 0 ? it.ep : 1, (): boolean => {
-				return pageVisible.value && pendingIndex(items.value, request) >= 0
-			})
-			const target = pendingIndex(items.value, request)
-			if (target < 0) { return }
-			if (info.expiresAt > 0 && info.expiresAt <= Date.now()) throw new Error("expired playback")
-			patchItem(target, (x) => {
-				x.playUrl = info.url
-				x.expiresAt = info.expiresAt ?? 0
-				x.playLoading = false
-			})
-			startCurrent(target)
-		} catch (e) {
-			const target = pendingIndex(items.value, request)
-			if (target < 0) { return }
-			const msg = ('' + e).toLowerCase()
-			const locked = msg.indexOf('lock') >= 0 || msg.indexOf('未解锁') >= 0 || msg.indexOf('403') >= 0
-			patchItem(target, (x) => {
-				x.requestId = 0
-				x.playLoading = false
-				x.playError = locked ? '本集未解锁' : '播放失败'
-			})
-		}
+		await playState.ensurePlay(idx)
 	}
 
-	/** 当前条及后续 1～2 条拉播放地址 */
 	function prefetchAround(center: number) {
-		if (center >= 0 && center < items.value.length && items.value[center].playUrl.length > 0 && !starting.value && stableSince == 0) startCurrent(center)
-		ensurePlay(center)
-		if (prefetchDepth >= 1) ensurePlay(center + 1)
-		if (prefetchDepth >= 2) ensurePlay(center + 2)
+		playState.prefetchAround(center)
 	}
 
 	function applyBudget(depth: number) {
-		prefetchDepth = depth
-		preloadNext.value = depth > 0
-		const c = current.value
-		if (!pageVisible.value || c >= items.value.length) return
-		for (let i = c + 1; i <= c + 2 && i < items.value.length; i++) {
-			if (i <= c + depth) ensurePlay(i)
-			else if (items.value[i].playLoading) {
-				patchItem(i, (x) => { x.requestId = 0; x.playLoading = false })
-			}
-		}
+		playState.applyBudget(depth)
 	}
 
 	function onWaiting(idx: number, e: UniEvent) {
-		if (idx != current.value || paused.value || seeking.value || !acceptsSwipeEvent(idx, e)) return
-		stableSince = 0
-		warmNext.value = false
-		if (!starting.value) startCurrent(idx)
-		if (healthyAt > 0 || stalledAt == 0) stalledAt = Date.now()
-		healthyAt = 0
-		applyBudget(0)
+		if (!acceptsSwipeEvent(idx, e)) return
+		playState.onWaiting(idx)
 	}
 
 	function networkChanged(kind: string) {
-		const slow = kind == 'none' || kind == '2g' || kind == '3g'
-		networkDepth = slow ? 0 : (kind == 'wifi' || kind == '5g' ? 2 : 1)
-		const idx = current.value
-		if (kind != 'none' && idx < items.value.length && items.value[idx].playUrl.length == 0) ensurePlay(idx)
-		applyBudget(stalledAt > 0 ? 0 : networkDepth)
+		playState.networkChanged(kind)
 	}
 
-	// 续签结果先暂存，当前视频不换源，避免重播和播放位置跳动。
 	async function renewCurrent() {
-		const idx = current.value
-		if (!pageVisible.value || paused.value || stalledAt > 0 || idx >= items.value.length) return
-		const item = items.value[idx]
-		const now = Date.now()
-		if (item.playUrl.length == 0 || item.expiresAt <= 0 || item.expiresAt > now + 45000 || item.freshUntil > now + 15000) return
-		const id = item.requestId
-		if (id == 0 || renewing == id) return
-		const epoch = listEpoch
-		const active = (): boolean => pageVisible.value && epoch == listEpoch && current.value == idx && idx < items.value.length && items.value[idx].requestId == id
-		renewing = id
-		try {
-			const info = await fetchPlayback(item.id, Math.max(1, item.ep), active)
-			if (active() && info.expiresAt > Date.now() + 15000) {
-				patchItem(idx, (x) => { x.freshUrl = info.url; x.freshUntil = info.expiresAt })
-			}
-		} catch (_) { } finally {
-			if (renewing == id) renewing = 0
-		}
+		await playState.renewCurrent()
 	}
 
 	function updateNetworkBudget() {
@@ -869,23 +682,8 @@
 			const t = e.detail.currentTime
 			if (!paused.value && t > 0 && t != playCurrent.value) {
 				if (!hasProgress.value) hasProgress.value = true
-				if (starting.value) cancelStartup()
-				if (stableSince == 0) stableSince = Date.now()
-				// 快速划过时只预取地址，不创建下一条原生解码器。
-				if (!warmNext.value && preloadNext.value && Date.now() - stableSince >= 1500) warmNext.value = true
 			}
-			if (stalledAt > 0 && t > playCurrent.value && !paused.value) {
-				if (healthyAt == 0) healthyAt = Date.now()
-				const elapsed = healthyAt - stalledAt
-				const stable = Date.now() - healthyAt
-				if (stable >= (elapsed > 5000 ? 8000 : 3500)) {
-					stalledAt = 0
-					healthyAt = 0
-					applyBudget(networkDepth)
-				} else if (stable >= 1500 && prefetchDepth == 0) {
-					applyBudget(Math.min(1, networkDepth))
-				}
-			}
+			playState.noteProgress(t, paused.value, playCurrent.value)
 			playCurrent.value = t
 			if (e.detail.duration > 0) {
 				playDuration.value = e.detail.duration
@@ -1054,20 +852,6 @@
 		}, 200)
 	}
 
-	function touchPageY(e: UniTouchEvent): number {
-		try {
-			if (e.touches.length > 0) {
-				return e.touches[0].pageY
-			}
-		} catch (_) { }
-		try {
-			if (e.changedTouches.length > 0) {
-				return e.changedTouches[0].pageY
-			}
-		} catch (_) { }
-		return 0
-	}
-
 	function onGestureStart(e: UniTouchEvent) {
 		if (seeking.value || commentOpen.value || speedBoost.value) {
 			gestureActive = false
@@ -1176,7 +960,7 @@
 		const next = !paused.value
 		paused.value = next
 		if (next) cancelStartup()
-		else if (stableSince == 0) startCurrent(idx)
+		else if (playState.stableSince == 0) startCurrent(idx)
 		haptic('light')
 		try {
 			const ctx = uni.createVideoContext(swipePlayerId(idx))
@@ -1246,22 +1030,7 @@
 
 	/** 清掉远离窗口的播放地址；保留 keep-1～keep+2，回滑/预取少打 playback */
 	function releaseFarVideos(keep: number) {
-		for (let i = 0; i < items.value.length; i++) {
-			if (i >= keep - 1 && i <= keep + 2) {
-				continue
-			}
-			const it = items.value[i]
-			if (it.playUrl.length > 0 || it.playLoading) {
-				patchItem(i, (x) => {
-					x.requestId = 0
-					x.playUrl = ''
-					x.freshUrl = ''
-					x.freshUntil = 0
-					x.playLoading = false
-					x.playError = ''
-				})
-			}
-		}
+		playState.releaseFarVideos(keep)
 	}
 
 	/** 推荐流滑块封顶：丢掉当前前方过远的条目，控制 swiper 节点数 */
@@ -1367,7 +1136,7 @@
 		pauseVideoAt(prev)
 		cancelStartup()
 		warmNext.value = false
-		stableSince = 0
+		playState.stableSince = 0
 		current.value = idx
 		paused.value = false
 		speedBoost.value = false
@@ -1617,8 +1386,8 @@
 		networkListener = -1
 		if (renewTimer != 0) clearInterval(renewTimer)
 		renewTimer = 0
-		stalledAt = 0
-		healthyAt = 0
+		playState.stalledAt = 0
+		playState.healthyAt = 0
 		if (pageVisible.value) {
 			resumeOnShow = !paused.value
 			endSpeedBoost()

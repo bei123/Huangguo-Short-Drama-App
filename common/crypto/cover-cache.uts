@@ -1,0 +1,251 @@
+import { resolveCoverUrl } from '../http/config.uts'
+
+const memCache = new Map<string, string>()
+/** 本地路径 → 缓存键，解码失败时能删掉对应条目 */
+const pathToId = new Map<string, string>()
+/** 内存封面路径上限，超出按插入顺序淘汰 */
+const MEM_CACHE_MAX = 96
+const memOrder: string[] = [] as string[]
+
+type DiskEntry = { path: string, time: number, bytes: number }
+export const diskIndex = new Map<string, string>()
+let diskReady: Promise<void> | null = null
+let diskWrites = 0
+let scanning = false
+const DISK_BUDGET = 160 * 1024 * 1024
+const DISK_TTL = 14 * 86400000
+
+const INDEX_KEY = 'hg_cover_index_v1'
+let saveTimer = 0
+
+export function coverDir(): string {
+	return uni.env.USER_DATA_PATH + '/hg_covers'
+}
+
+export function urlKey(identity: string): string {
+	let h = 0
+	for (let i = 0; i < identity.length; i++) {
+		h = ((h << 5) - h) + identity.charCodeAt(i)
+		h = h | 0
+	}
+	const n = h < 0 ? -h : h
+	return n.toString(16)
+}
+
+export function cacheIdentity(url: string): string {
+	const q = url.indexOf('?')
+	if (q >= 0) {
+		return url.substring(0, q)
+	}
+	return url
+}
+
+function persistIndex() {
+	if (saveTimer != 0) return
+	saveTimer = setTimeout(() => {
+		saveTimer = 0
+		const names: string[] = []
+		diskIndex.forEach((path: string) => {
+			names.push(path.substring(path.lastIndexOf('/') + 1))
+		})
+		uni.setStorage({ key: INDEX_KEY, data: names.join(',') })
+	}, 900)
+}
+
+function indexNames(names: string[]) {
+	const dir = coverDir()
+	for (let i = 0; i < names.length; i++) {
+		const name = names[i]
+		if (!/^hg_[0-9a-f]+\.(jpg|png|webp|gif)$/.test(name)) continue
+		diskIndex.set(name.substring(3, name.lastIndexOf('.')), dir + '/' + name)
+	}
+}
+
+function pruneCovers(entries: DiskEntry[]) {
+	entries.sort((a: DiskEntry, b: DiskEntry): number => b.time - a.time)
+	let bytes = 0
+	const cutoff = Date.now() - DISK_TTL
+	const fs = uni.getFileSystemManager()
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]
+		const path = entry.path
+		const key = path.substring(path.lastIndexOf('/') + 4, path.lastIndexOf('.'))
+		bytes += entry.bytes
+		if (!pathToId.has(path) && (bytes > DISK_BUDGET || entry.time < cutoff)) {
+			if (diskIndex.get(key) == path) diskIndex.delete(key)
+			fs.unlink({ filePath: path, fail: (_) => { } })
+		} else if (!diskIndex.has(key)) {
+			diskIndex.set(key, path)
+		}
+	}
+}
+
+function scanCovers(): Promise<void> {
+	if (scanning) return Promise.resolve()
+	scanning = true
+	return new Promise<void>((resolve) => {
+		const finish = () => {
+			scanning = false
+			resolve()
+		}
+		try {
+			const dir = coverDir()
+			uni.getFileSystemManager().stat({
+				path: dir, recursive: true,
+				success: (res) => {
+					try {
+						const entries: DiskEntry[] = []
+						for (let i = 0; i < res.stats.length; i++) {
+							const entry = res.stats[i]
+							const name = entry.path.substring(entry.path.lastIndexOf('/') + 1)
+							if (!/^hg_[0-9a-f]+\.(jpg|png|webp|gif)$/.test(name)) continue
+							const time = entry.stats.lastModifiedTime
+							entries.push({ path: dir + '/' + name, bytes: entry.stats.size,
+								time: time < 100000000000 ? time * 1000 : time } as DiskEntry)
+						}
+						pruneCovers(entries)
+					} catch (_) { }
+					finish()
+				},
+				fail: (_) => { finish() }
+			})
+		} catch (_) { finish() }
+	})
+}
+
+let cleanupTimer = 0
+function scheduleCleanup() {
+	if (cleanupTimer != 0) return
+	cleanupTimer = setTimeout(() => {
+		cleanupTimer = 0
+		scanCovers().then(() => { persistIndex() })
+	}, 12000)
+}
+
+export function restoreIndex(): Promise<void> {
+	scheduleCleanup()
+	return new Promise<void>((resolve) => {
+		const rebuild = () => {
+			uni.getFileSystemManager().readdir({
+				dirPath: coverDir(),
+				success: (res) => { indexNames(res.files); persistIndex(); resolve() },
+				fail: (_) => { resolve() }
+			})
+		}
+		uni.getStorage({
+			key: INDEX_KEY,
+			success: (res) => {
+				if (typeof res.data == 'string') indexNames((res.data as string).split(','))
+				if (diskIndex.size == 0) rebuild()
+				else resolve()
+			},
+			fail: (_) => { rebuild() }
+		})
+	})
+}
+
+export function ensureDiskReady(): Promise<void> {
+	if (diskReady == null) {
+		diskReady = restoreIndex()
+	}
+	return diskReady!
+}
+
+export function diskPathOf(key: string): string {
+	const cachedPath = diskIndex.get(key)
+	if (cachedPath != null) {
+		return cachedPath
+	}
+	return ''
+}
+
+export function rememberDiskPath(key: string, path: string): void {
+	diskIndex.set(key, path)
+	persistIndex()
+	diskWrites++
+	if (diskWrites >= 32 && !scanning) {
+		diskWrites = 0
+		scheduleCleanup()
+	}
+}
+
+export function peekCachedCover(rawUrl: string): string {
+	const url = resolveCoverUrl(rawUrl)
+	if (url.length == 0) {
+		return ''
+	}
+	const id = cacheIdentity(url)
+	const cached = memCache.get(id)
+	if (cached != null && cached!.length > 0) {
+		return cached!
+	}
+	return ''
+}
+
+export function peekMemCover(id: string): string {
+	const cached = memCache.get(id)
+	if (cached != null && cached!.length > 0) {
+		return cached!
+	}
+	return ''
+}
+
+export function rememberCover(id: string, path: string) {
+	const existed = memCache.get(id)
+	if (existed == null) {
+		memOrder.push(id)
+	}
+	memCache.set(id, path)
+	if (path.length > 0) {
+		pathToId.set(path, id)
+	}
+	while (memOrder.length > MEM_CACHE_MAX) {
+		const old = memOrder.shift()
+		if (old == null || old.length == 0) {
+			continue
+		}
+		if (old == id) {
+			memOrder.push(old)
+			break
+		}
+		const oldPath = memCache.get(old)
+		memCache.delete(old)
+		if (oldPath != null && oldPath!.length > 0) {
+			pathToId.delete(oldPath!)
+		}
+	}
+}
+
+/** 图片组件解码失败时丢掉坏缓存，避免下次还读同一份文件 */
+export function invalidateCoverFile(path: string): void {
+	if (path.length == 0) {
+		return
+	}
+	diskIndex.delete(path.substring(path.lastIndexOf('/') + 4, path.lastIndexOf('.')))
+	persistIndex()
+	const id = pathToId.get(path)
+	if (id != null) {
+		memCache.delete(id!)
+		pathToId.delete(path)
+		const oi = memOrder.indexOf(id!)
+		if (oi >= 0) {
+			memOrder.splice(oi, 1)
+		}
+	}
+	const fs = uni.getFileSystemManager()
+	const dot = path.lastIndexOf('.')
+	const slash = path.lastIndexOf('/')
+	if (dot > slash) {
+		const base = path.substring(0, dot)
+		const exts = ['.jpg', '.webp', '.png', '.gif'] as string[]
+		for (let i = 0; i < exts.length; i++) {
+			try {
+				fs.unlinkSync(base + exts[i])
+			} catch (_) { }
+		}
+	} else {
+		try {
+			fs.unlinkSync(path)
+		} catch (_) { }
+	}
+}

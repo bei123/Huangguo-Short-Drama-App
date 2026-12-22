@@ -181,6 +181,10 @@
 <script setup lang="uts">
 	import { fetchHome, fetchVideoDetail, fetchRanks } from '../../common/api/huangguo.uts'
 	import { fetchOriginalVideos, fetchHomeSsrRows } from '../../common/api/content.uts'
+	import {
+		HomeSnapshot, HomeExtra, HomeCacheHandlers,
+		restoreHomeCache, saveHomeCacheSoon, clearHomeCacheTimer
+	} from '../../common/home/home-cache.uts'
 	import { ensureEndpointReady } from '../../common/http/endpoint-probe.uts'
 	import { HomeBanner, VideoCard, CateRec, TopicLite, RankItem } from '../../common/models/video.uts'
 	import { syncLiquidTabIndex } from '../../common/ui/liquid-tab.uts'
@@ -349,81 +353,33 @@
 	const topicRec = ref<TopicLite[]>([] as TopicLite[])
 	// 与官网首屏横滑量接近，少挂封面减轻解密排队
 	const HOME_ROW_SIZE = 8
-	const HOME_KEY = 'hg_public_home_v2'
-	const EXTRA_KEY = 'hg_public_home_extra_v2'
-	type HomeSnapshot = {
-		at: number
-		banners: HomeBanner[]
-		featured: VideoCard[]
-		originals: VideoCard[]
-	}
-	type HomeExtra = {
-		at: number
-		latest: VideoCard[]
-		topics: TopicLite[]
-		hot: VideoCard[]
-	}
 	let generation = 0
 	let homeFetchedAt = 0
-	let snapshotTimer = 0
 
 	// 公共内容与账号历史分开，过期快照不展示。
 	let disposed = false
 	function restoreHome() {
-		uni.getStorage({
-			key: HOME_KEY,
-			success: (res) => {
-				if (disposed || homeFetchedAt > 0 || generation > 1) return
-				try {
-					const saved = JSON.parse<HomeSnapshot>(res.data as string)
-					if (saved == null || !(saved.at > Date.now() - 21600000 && saved.at <= Date.now())) return
-					if (!Array.isArray(saved.banners) || !Array.isArray(saved.featured) || !Array.isArray(saved.originals)) return
-					banners.value = saved.banners
-					featured.value = saved.featured
-					originals.value = saved.originals
-					loading.value = false
-					errorText.value = ''
-					pumpPaces()
-					const stamp = saved.at
-					// 第二批单独读取，只接受与首屏同一版的数据。
-					uni.getStorage({
-						key: EXTRA_KEY,
-						success: (extra) => {
-							if (disposed || homeFetchedAt > 0 || generation > 1) return
-							try {
-								const rest = JSON.parse<HomeExtra>(extra.data as string)
-								if (rest == null || rest.at != stamp || !Array.isArray(rest.latest) || !Array.isArray(rest.hot) || !Array.isArray(rest.topics)) return
-								latest.value = rest.latest
-								topicRec.value = rest.topics
-								hotList.value = rest.hot
-								pumpPaces()
-							} catch (_) { }
-						}
-					})
-				} catch (_) { }
+		restoreHomeCache({
+			alive: (): boolean => !disposed && homeFetchedAt == 0 && generation <= 1,
+			onFirst: (saved: HomeSnapshot) => {
+				banners.value = saved.banners
+				featured.value = saved.featured
+				originals.value = saved.originals
+				loading.value = false
+				errorText.value = ''
+				pumpPaces()
+			},
+			onExtra: (extra: HomeExtra) => {
+				latest.value = extra.latest
+				topicRec.value = extra.topics
+				hotList.value = extra.hot
+				pumpPaces()
 			}
-		})
+		} as HomeCacheHandlers)
 	}
 
 	function saveHomeSoon() {
-		if (snapshotTimer != 0) clearTimeout(snapshotTimer)
-		snapshotTimer = setTimeout(() => {
-			snapshotTimer = 0
-			try {
-				const saved: HomeSnapshot = {
-					at: homeFetchedAt, banners: banners.value.slice(0, 8), featured: featured.value.slice(0, 8),
-					originals: originals.value.slice(0, 8)
-				}
-				const more: HomeExtra = {
-					at: homeFetchedAt, latest: latest.value.slice(0, 8),
-					topics: topicRec.value.slice(0, 8), hot: hotList.value.slice(0, 8)
-				}
-				const extra = JSON.stringify(more)
-				if (extra != null && extra.length < 120000) uni.setStorage({ key: EXTRA_KEY, data: extra })
-				const raw = JSON.stringify(saved)
-				if (raw != null && raw.length < 180000) uni.setStorage({ key: HOME_KEY, data: raw })
-			} catch (_) { }
-		}, 420)
+		saveHomeCacheSoon(homeFetchedAt, banners.value, featured.value, originals.value, latest.value, topicRec.value, hotList.value)
 	}
 
 	// 固定每行的卡片数，避免不同端像素取整后末列被挤到下一行。
@@ -776,7 +732,7 @@
 		generation++
 		if (paceTimer != 0) clearTimeout(paceTimer)
 		paceTimer = 0
-		if (snapshotTimer != 0) clearTimeout(snapshotTimer)
+		clearHomeCacheTimer()
 		historyRequest++
 		if (layoutRetryTimer != 0) clearTimeout(layoutRetryTimer)
 		finishHomeRefresh()

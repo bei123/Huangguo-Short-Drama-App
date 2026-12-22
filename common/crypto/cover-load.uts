@@ -1,0 +1,501 @@
+// #ifdef APP-ANDROID
+import { decryptImage, decryptCoverFileAsync } from '@/uni_modules/hg-edge'
+// #endif
+// #ifndef APP-ANDROID
+import { decryptImage } from '@/uni_modules/hg-edge'
+// #endif
+import { HG_REFERER, resolveCoverUrl } from '../http/config.uts'
+import { refreshCoverHosts, coverCandidates } from './cover-hosts.uts'
+import {
+	cacheIdentity,
+	peekMemCover,
+	ensureDiskReady,
+	diskPathOf,
+	rememberDiskPath,
+	rememberCover,
+	coverDir,
+	urlKey
+} from './cover-cache.uts'
+
+type CoverClient = { active: () => boolean, priority: number }
+type CoverJob = { clients: CoverClient[], result: Promise<string> }
+const inflight = new Map<string, CoverJob>()
+
+/** 限制同时「下载+解密」张数；磁盘命中不占此槽 */
+const COVER_MAX_PARALLEL = 3
+let coverActive = 0
+type CoverWaiter = { clients: CoverClient[], start: (ok: boolean) => void }
+const coverWaiters: CoverWaiter[] = []
+
+function priorityOf(clients: CoverClient[]): number {
+	let best = -1
+	for (let i = 0; i < clients.length; i++) {
+		const client = clients[i]
+		if (client.active()) best = Math.max(best, client.priority)
+	}
+	return best
+}
+
+function acquireCoverSlot(clients: CoverClient[]): Promise<boolean> {
+	if (coverActive < COVER_MAX_PARALLEL) {
+		coverActive++
+		return Promise.resolve(true)
+	}
+	return new Promise<boolean>((resolve) => {
+		coverWaiters.push({ clients: clients, start: (ok: boolean) => { resolve(ok) } } as CoverWaiter)
+	})
+}
+
+function releaseCoverSlot() {
+	coverActive--
+	let best = -1
+	let index = -1
+	for (let i = coverWaiters.length - 1; i >= 0; i--) {
+		const item = coverWaiters[i]
+		const priority = priorityOf(item.clients)
+		if (priority < 0) {
+			coverWaiters.splice(i, 1)
+			if (index > i) index--
+			item.start(false)
+		} else if (priority >= best) {
+			best = priority
+			index = i
+		}
+	}
+	if (index >= 0) {
+		coverActive++
+		coverWaiters.splice(index, 1)[0].start(true)
+	}
+}
+
+/**
+ * 下载 CDN 加密封面 → AES-CBC 智能解密 → 本地路径
+ * 必须走 uni.request 异步下载：原生同步 HttpURLConnection 会触发 NetworkOnMainThreadException
+ */
+export function loadDecryptedCover(rawUrl: string, active: () => boolean = (): boolean => true, priority: number = 1): Promise<string> {
+	const url = resolveCoverUrl(rawUrl)
+	if (url.length == 0) {
+		return Promise.reject(new Error('empty cover url'))
+	}
+	const id = cacheIdentity(url)
+	const cached = peekMemCover(id)
+	if (cached.length > 0) {
+		return Promise.resolve(cached)
+	}
+	const client: CoverClient = { active: active, priority: priority }
+	const pending = inflight.get(id)
+	if (pending != null) {
+		pending.clients.push(client)
+		return pending.result
+	}
+	const clients: CoverClient[] = [client]
+	const job = ensureDiskReady().then(async (): Promise<string> => {
+		let acquired = false
+		try {
+			if (priorityOf(clients) < 0) return ''
+			const key = urlKey(id)
+			const cachedPath = diskPathOf(key)
+			if (cachedPath.length > 0) {
+				rememberCover(id, cachedPath)
+				return cachedPath
+			}
+			acquired = await acquireCoverSlot(clients)
+			if (!acquired || priorityOf(clients) < 0) return ''
+			const path = await downloadThenDecrypt(url, id)
+			rememberCover(id, path)
+			rememberDiskPath(key, path)
+			return path
+		} finally {
+			inflight.delete(id)
+			if (acquired) releaseCoverSlot()
+		}
+	})
+	inflight.set(id, { clients: clients, result: job } as CoverJob)
+	return job
+}
+
+const previews = new Map<string, string>()
+const previewJobs = new Map<string, Promise<string>>()
+const previewKeys: string[] = []
+let previewTail = Promise.resolve()
+let previewChecked = false
+let previewAvailable = true
+
+function supportsPosterPreview(): boolean {
+	if (!previewChecked) {
+		previewChecked = true
+		// #ifdef APP-ANDROID
+		const info = uni.getAppBaseInfo()
+		if (info.appVersionCode == '1101') previewAvailable = false
+		// #endif
+	}
+	return previewAvailable
+}
+
+function handlePreviewFailure(message: string) {
+	if (message.indexOf('uni-media') >= 0 && message.indexOf('模块不存在') >= 0) previewAvailable = false
+}
+
+export function posterPreview(path: string, width: number, active: () => boolean): Promise<string> {
+	// #ifdef APP-ANDROID || APP-IOS
+	if (width <= 0 || width > 180 || (!path.endsWith('.jpg') && !path.endsWith('.webp'))) return Promise.resolve(path)
+	const pixels = width <= 96 ? 288 : (width <= 132 ? 396 : 540)
+	const key = path + ':' + pixels.toString()
+	const hit = previews.get(key)
+	if (hit != null) return Promise.resolve(hit)
+	const pending = previewJobs.get(key)
+	if (pending != null) return pending
+	const job = previewTail.then((): Promise<string> => {
+		if (!active() || !supportsPosterPreview()) return Promise.resolve(path)
+		return new Promise<string>((resolve) => {
+			uni.compressImage({
+				src: path, compressedWidth: pixels, quality: 86,
+				success: (res) => {
+					const temp = res.tempFilePath
+					if (temp.length == 0 || temp == path) { resolve(path); return }
+					previews.set(key, temp)
+					previewKeys.push(key)
+					if (previewKeys.length > 48) {
+						const old = previewKeys.shift()
+						if (old != null) {
+							const file = previews.get(old)
+							previews.delete(old)
+							if (file != null) uni.getFileSystemManager().unlink({ filePath: file, fail: (_) => { } })
+						}
+					}
+					resolve(temp)
+				},
+				fail: (err) => {
+					handlePreviewFailure(err.errMsg ?? '')
+					resolve(path)
+				}
+			})
+		})
+	}).catch((e: any): string => {
+		handlePreviewFailure('' + e)
+		return path
+	})
+	previewJobs.set(key, job)
+	previewTail = job.then(() => { previewJobs.delete(key) })
+	return job
+	// #endif
+	// #ifndef APP-ANDROID || APP-IOS
+	return Promise.resolve(path)
+	// #endif
+}
+
+async function downloadThenDecrypt(url: string, cacheId: string): Promise<string> {
+	await refreshCoverHosts(false)
+	try {
+		return await tryCoverUrls(url, cacheId)
+	} catch (first) {
+		await refreshCoverHosts(true)
+		try {
+			return await tryCoverUrls(url, cacheId)
+		} catch (_) {
+			throw first as Error
+		}
+	}
+}
+
+export async function tryCoverUrls(url: string, cacheId: string): Promise<string> {
+	const urls = coverCandidates(url)
+	let last = new Error('cover all hosts failed')
+	for (let i = 0; i < urls.length; i++) {
+		const one = urls[i]
+		if (one == null || one.length == 0) {
+			continue
+		}
+		try {
+			return await downloadOne(one, cacheId)
+		} catch (e) {
+			last = e as Error
+		}
+	}
+	throw last
+}
+
+// #ifdef APP-ANDROID
+function errorMessage(e: any): string {
+	try {
+		const err = e as Error
+		if (err != null && err.message != null && err.message.length > 0) {
+			return err.message
+		}
+	} catch (_) { }
+	return '' + e
+}
+
+function invalidCoverPayload(msg: string): boolean {
+	return msg.indexOf('decrypt not image') >= 0 || msg.indexOf('cover not binary') >= 0 ||
+		msg.indexOf('image too short') >= 0 || msg.indexOf('image block invalid') >= 0 ||
+		msg.indexOf('cover empty body') >= 0
+}
+
+async function downloadOne(url: string, cacheId: string): Promise<string> {
+	try {
+		return await downloadViaTempFile(url, cacheId)
+	} catch (e) {
+		const msg = errorMessage(e)
+		if (invalidCoverPayload(msg)) throw e as Error
+		if (msg.indexOf('temp missing') >= 0 || msg.indexOf('stage fail') >= 0) return await downloadViaRequest(url, cacheId)
+		try {
+			return await downloadViaRequest(url, cacheId)
+		} catch (_) {
+			throw e as Error
+		}
+	}
+}
+
+function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		uni.downloadFile({
+			url: url,
+			header: coverHeaders(),
+			timeout: 8000,
+			success: (res) => {
+				const statusCode = res.statusCode ?? 0
+				const temp = res.tempFilePath ?? ''
+				const httpOk = statusCode >= 200 && statusCode < 300
+				const unknownButHasFile = statusCode == 0 && temp.length > 0
+				if ((!httpOk && !unknownButHasFile) || temp.length == 0) {
+					reject(new Error('cover http ' + statusCode))
+					return
+				}
+				let stage = ''
+				try {
+					stage = stageDownload(temp, cacheId)
+				} catch (_) {
+					unlinkQuiet(temp)
+					reject(new Error('cover stage fail'))
+					return
+				}
+				decryptCoverFileAsync(stage, coverDir(), urlKey(cacheId)).then((path: string) => {
+					let saved = path
+					if (saved.length == 0) {
+						try {
+							saved = decryptStagedCover(stage, cacheId)
+						} catch (readErr) {
+							unlinkAny(stage)
+							unlinkQuiet(temp)
+							reject(readErr as Error)
+							return
+						}
+					}
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					resolve(saved)
+				}).catch((e: any) => {
+					const msg = errorMessage(e)
+					if (invalidCoverPayload(msg)) {
+						unlinkAny(stage)
+						unlinkQuiet(temp)
+						reject(new Error(msg))
+						return
+					}
+					let saved = ''
+					try {
+						saved = decryptStagedCover(stage, cacheId)
+					} catch (_) { }
+					unlinkAny(stage)
+					unlinkQuiet(temp)
+					if (saved.length > 0) {
+						resolve(saved)
+						return
+					}
+					reject(new Error(msg.length > 0 ? msg : 'cover decrypt fail'))
+				})
+			},
+			fail: (err) => {
+				reject(new Error(err.errMsg ?? 'cover download fail'))
+			}
+		})
+	})
+}
+// #endif
+
+// #ifndef APP-ANDROID
+function downloadOne(url: string, cacheId: string): Promise<string> {
+	return downloadViaRequest(url, cacheId)
+}
+// #endif
+
+function downloadViaRequest(url: string, cacheId: string): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		uni.request({
+			url: url,
+			method: 'GET',
+			responseType: 'arraybuffer',
+			header: coverHeaders(),
+			timeout: 8000,
+			success: (res) => {
+				const statusCode = res.statusCode ?? 0
+				if (statusCode < 200 || statusCode >= 300) {
+					reject(new Error('cover http ' + statusCode))
+					return
+				}
+				try {
+					const buf = res.data as ArrayBuffer
+					if (buf == null || buf.byteLength < 16) {
+						reject(new Error('cover empty body'))
+						return
+					}
+					const rawB64 = uni.arrayBufferToBase64(buf)
+					if (isLikelyTextBodyB64(rawB64)) {
+						reject(new Error('cover not binary'))
+						return
+					}
+					const plainB64 = toPlainImageB64(rawB64)
+					const ext = guessExtFromB64(plainB64)
+					const outPath = buildCoverPath(cacheId, ext)
+					const fs = uni.getFileSystemManager()
+					const dir = coverDir()
+					try {
+						fs.accessSync(dir)
+					} catch (_) {
+						try {
+							fs.mkdirSync(dir, true)
+						} catch (_) {
+						}
+					}
+					fs.writeFileSync(outPath, plainB64, 'base64')
+					resolve(outPath)
+				} catch (e) {
+					reject(e as Error)
+				}
+			},
+			fail: (err) => {
+				reject(new Error(err.errMsg ?? 'cover download fail'))
+			}
+		})
+	})
+}
+
+function isLikelyTextBodyB64(b64: string): boolean {
+	if (b64.indexOf('PGh') == 0 || b64.indexOf('PHT') == 0 || b64.indexOf('PCF') == 0) {
+		return true
+	}
+	if (b64.indexOf('ey') == 0 || b64.indexOf('ew') == 0 || b64.indexOf('Ww') == 0) {
+		return true
+	}
+	return false
+}
+
+function coverHeaders(): UTSJSONObject {
+	return {
+		'Referer': HG_REFERER,
+		'User-Agent': 'HuangguoAndroid/1.0',
+		'Accept': '*/*'
+	} as UTSJSONObject
+}
+
+function unlinkQuiet(path: string) {
+	if (path.length == 0 || path.indexOf('hg_covers') >= 0) {
+		return
+	}
+	unlinkAny(path)
+}
+
+function unlinkAny(path: string) {
+	if (path.length == 0) {
+		return
+	}
+	try {
+		uni.getFileSystemManager().unlinkSync(path)
+	} catch (_) { }
+}
+
+function stageDownload(temp: string, cacheId: string): string {
+	const fs = uni.getFileSystemManager()
+	const dir = coverDir()
+	try {
+		fs.accessSync(dir)
+	} catch (_) {
+		fs.mkdirSync(dir, true)
+	}
+	const stage = dir + '/stage_' + urlKey(cacheId) + '_' + Date.now() + '.bin'
+	let src = temp
+	if (src.indexOf('file://') == 0) {
+		src = src.substring(7)
+	}
+	fs.copyFileSync(src, stage)
+	try {
+		fs.accessSync(stage)
+	} catch (_) {
+		throw new Error('cover stage fail')
+	}
+	return stage
+}
+
+function buildCoverPath(identity: string, ext: string): string {
+	return coverDir() + '/hg_' + urlKey(identity) + ext
+}
+
+function toPlainImageB64(rawB64: string): string {
+	if (isPlainImageB64(rawB64)) {
+		return rawB64
+	}
+	const plainB64 = decryptImage(rawB64)
+	if (!isPlainImageB64(plainB64)) {
+		throw new Error('decrypt not image')
+	}
+	return plainB64
+}
+
+function isPlainImageB64(b64: string): boolean {
+	if (b64.indexOf('/9j') == 0) {
+		return true
+	}
+	if (b64.indexOf('iVBOR') == 0) {
+		return true
+	}
+	if (b64.indexOf('R0lGOD') == 0) {
+		return true
+	}
+	if (b64.indexOf('UklGR') == 0) {
+		return true
+	}
+	return false
+}
+
+function guessExtFromB64(b64: string): string {
+	if (b64.indexOf('/9j') == 0) {
+		return '.jpg'
+	}
+	if (b64.indexOf('iVBOR') == 0) {
+		return '.png'
+	}
+	if (b64.indexOf('UklGR') == 0) {
+		return '.webp'
+	}
+	if (b64.indexOf('R0lGOD') == 0) {
+		return '.gif'
+	}
+	return '.jpg'
+}
+
+function decryptStagedCover(stage: string, cacheId: string): string {
+	if (stage.length == 0) {
+		throw new Error('cover stage fail')
+	}
+	const fs = uni.getFileSystemManager()
+	const data = fs.readFileSync(stage, 'base64')
+	const rawB64 = data as string
+	if (rawB64.length < 16) {
+		throw new Error('cover empty body')
+	}
+	if (isLikelyTextBodyB64(rawB64)) {
+		throw new Error('cover not binary')
+	}
+	const plainB64 = toPlainImageB64(rawB64)
+	const ext = guessExtFromB64(plainB64)
+	const outPath = buildCoverPath(cacheId, ext)
+	const dir = coverDir()
+	try {
+		fs.accessSync(dir)
+	} catch (_) {
+		fs.mkdirSync(dir, true)
+	}
+	fs.writeFileSync(outPath, plainB64, 'base64')
+	return outPath
+}

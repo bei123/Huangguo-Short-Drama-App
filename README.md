@@ -43,6 +43,7 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 - 沉浸式：透明系统栏 + 手势小白条；液态 Tab 贴底，浅色下加深未选中图标对比度
 - 推荐页底栏为深色；离开后按当前主题恢复颜色，多次切换仍可点击
 - 登录后：历史 / 收藏 / 点赞 / 关注 / 消息；线路延迟着色；登录凭证在 Android 上加密保存
+- 线路中转：名单接口拦截采集客户端并按 IP 限流；健康检查只返回服务名
 - 应用内更新：下载后核对安装包大小和 SHA-256，对不上不安装；进度 + 红点
 
 ## 从源码运行
@@ -51,9 +52,9 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 
 液态玻璃 Tab、edge-to-edge 等原生能力需打 **自定义基座** 后生效。
 
-播放与安全回归：`node --test tests/playback.test.mjs tests/security.test.mjs`
+播放、安全与中转回归：`node --test tests/playback.test.mjs tests/security.test.mjs tests/relay.test.mjs`
 
-当前版本见 `manifest.json`（`1.1.3` / `1103`）。
+当前版本见 `manifest.json`（`1.1.4` / `1104`）。
 
 协议与加解密说明：[huangguo-api-and-crypto.md](./huangguo-api-and-crypto.md)  
 自建线路中转：[relay/README.md](./relay/README.md)

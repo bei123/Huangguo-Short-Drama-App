@@ -84,7 +84,7 @@
 <script setup lang="uts">
 	import { fetchComments, postComment } from '../../common/api/interact.uts'
 	import { CommentItem } from '../../common/models/extra.uts'
-	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { requireLogin } from '../../common/auth/session.uts'
 	import { colorMask } from '../../common/ui/theme.uts'
 	import { getSafeBottom } from '../../common/ui/layout.uts'
 	import {
@@ -192,14 +192,6 @@
 			}
 		} catch (_) { }
 		return 0
-	}
-
-	function requireLogin(): boolean {
-		if (isLoggedIn()) {
-			return true
-		}
-		uni.navigateTo({ url: '/pages/login/login' })
-		return false
 	}
 
 	function onCommentInput(e: UniInputEvent) {

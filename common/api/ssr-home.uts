@@ -1,0 +1,213 @@
+import { publicGet, dynamicGet, plainGetText } from '../http/client.uts'
+import { getHgBaseUrl } from '../http/config.uts'
+import { PageResult, VideoCard, RankItem } from '../models/video.uts'
+import { parseCardPage, parseVideoCard, parseRanks } from './parse.uts'
+
+export type HomeSsrRows = {
+	featured: VideoCard[]
+	hot: VideoCard[]
+}
+
+/** 从 HTML 片段中按出现顺序提取 data-track-item-id */
+function parseTrackIds(slice: string): string[] {
+	const out: string[] = [] as string[]
+	const key = 'data-track-item-id="'
+	let from = 0
+	while (true) {
+		const i = slice.indexOf(key, from)
+		if (i < 0) {
+			break
+		}
+		const s = i + key.length
+		const e = slice.indexOf('"', s)
+		if (e < 0) {
+			break
+		}
+		const id = slice.substring(s, e)
+		if (id.length > 0) {
+			let exists = false
+			for (let k = 0; k < out.length; k++) {
+				if (out[k] == id) {
+					exists = true
+					break
+				}
+			}
+			if (!exists) {
+				out.push(id)
+			}
+		}
+		from = e + 1
+	}
+	return out
+}
+
+function sliceBetween(html: string, startMark: string, endMark: string): string {
+	const start = html.indexOf(startMark)
+	if (start < 0) {
+		return ''
+	}
+	let end = html.indexOf(endMark, start + startMark.length)
+	if (end < 0) {
+		end = start + 120000
+		if (end > html.length) {
+			end = html.length
+		}
+	}
+	return html.substring(start, end)
+}
+
+/** 官网首页「精选推荐」作品 id（SSR，无独立 API） */
+export function parseHomeFeaturedIds(html: string): string[] {
+	return parseTrackIds(sliceBetween(html, 'hg-home-featured-grid', '最近上新'))
+}
+
+/** 官网首页「热播短剧」作品 id（SSR，顺序与 /api/ranks/hot 不同） */
+export function parseHomeHotIds(html: string): string[] {
+	return parseTrackIds(sliceBetween(html, '>热播短剧</h2>', '专题推荐'))
+}
+
+async function resolveCardsByIds(ids: string[], byId: Map<string, VideoCard>): Promise<VideoCard[]> {
+	const out: VideoCard[] = [] as VideoCard[]
+	let detailBudget = 4
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i]
+		const hit = byId.get(id)
+		if (hit != null) {
+			out.push(hit!)
+			continue
+		}
+		if (detailBudget <= 0) {
+			continue
+		}
+		detailBudget--
+		try {
+			const detailRes = await dynamicGet('/api/videos/' + encodeURIComponent(id))
+			const d = detailRes.getJSON('data')
+			if (d != null) {
+				const card = parseVideoCard(d!)
+				byId.set(id, card)
+				out.push(card)
+			}
+		} catch (_) {
+		}
+	}
+	return out
+}
+
+function rankToCard(r: RankItem): VideoCard {
+	return {
+		id: r.videoId,
+		title: r.title,
+		cover: r.cover,
+		score: r.score,
+		hot: r.metricValue,
+		episodeCount: r.episodeCount,
+		isFinished: r.isFinished,
+		tags: r.tags,
+		desc: '',
+		badge: r.rank > 0 && r.rank <= 3 ? ('TOP' + r.rank) : '',
+		durationSec: 0,
+		cateId: ''
+	} as VideoCard
+}
+
+function takeCards(list: VideoCard[], limit: number): VideoCard[] {
+	const out: VideoCard[] = [] as VideoCard[]
+	const n = list.length < limit ? list.length : limit
+	for (let i = 0; i < n; i++) {
+		out.push(list[i])
+	}
+	return out
+}
+
+/**
+ * 一次拉首页 HTML，同时解析精选 + 热播（避免两轮 SSR 请求）。
+ * 池子：原创新片 / 热播接口 / 推荐接口并行。
+ */
+export async function fetchHomeSsrRows(): Promise<HomeSsrRows> {
+	let html = ''
+	try {
+		html = await plainGetText(getHgBaseUrl() + '/')
+	} catch (_) {
+		html = ''
+	}
+	const featuredIds = html.length > 0 ? parseHomeFeaturedIds(html) : [] as string[]
+	const hotIds = html.length > 0 ? parseHomeHotIds(html) : [] as string[]
+	const byId = new Map<string, VideoCard>()
+	const originalCards: VideoCard[] = [] as VideoCard[]
+	const recommendCards: VideoCard[] = [] as VideoCard[]
+	const hotCards: VideoCard[] = [] as VideoCard[]
+	let left = 3
+	await new Promise<void>((resolve) => {
+		const done = () => {
+			left--
+			if (left <= 0) {
+				resolve()
+			}
+		}
+		publicGet('/api/videos?is_original=1&sort=new&page=1&size=50').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const page = parseCardPage(data!)
+				for (let i = 0; i < page.items.length; i++) {
+					originalCards.push(page.items[i])
+					byId.set(page.items[i].id, page.items[i])
+				}
+			}
+			done()
+		}).catch((_e: any) => {
+			done()
+		})
+		publicGet('/api/ranks/hot').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const ranks = parseRanks(data!)
+				for (let i = 0; i < ranks.length; i++) {
+					const card = rankToCard(ranks[i])
+					hotCards.push(card)
+					if (!byId.has(card.id)) {
+						byId.set(card.id, card)
+					}
+				}
+			}
+			done()
+		}).catch((_e: any) => {
+			done()
+		})
+		publicGet('/api/home/recommends?page=1').then((res) => {
+			const data = res.getJSON('data')
+			if (data != null) {
+				const page = parseCardPage(data!)
+				for (let i = 0; i < page.items.length; i++) {
+					const c = page.items[i]
+					recommendCards.push(c)
+					if (!byId.has(c.id)) {
+						byId.set(c.id, c)
+					}
+				}
+			}
+			done()
+		}).catch((_e: any) => {
+			done()
+		})
+	})
+	let featured = featuredIds.length > 0 ? await resolveCardsByIds(featuredIds, byId) : [] as VideoCard[]
+	let hot = hotIds.length > 0 ? await resolveCardsByIds(hotIds, byId) : [] as VideoCard[]
+	if (featured.length == 0) {
+		featured = recommendCards.length > 0 ? takeCards(recommendCards, 12) : takeCards(originalCards, 12)
+	}
+	if (hot.length == 0) {
+		hot = hotCards
+	}
+	return { featured: featured, hot: hot } as HomeSsrRows
+}
+
+export async function fetchHomeFeatured(): Promise<VideoCard[]> {
+	const rows = await fetchHomeSsrRows()
+	return rows.featured
+}
+
+export async function fetchHomeHot(): Promise<VideoCard[]> {
+	const rows = await fetchHomeSsrRows()
+	return rows.hot
+}

@@ -1,0 +1,102 @@
+import { HomeBanner, VideoCard, TopicLite } from '../models/video.uts'
+
+export const HOME_KEY = 'hg_public_home_v2'
+export const EXTRA_KEY = 'hg_public_home_extra_v2'
+const HOME_TTL_MS = 21600000
+
+export type HomeSnapshot = {
+	at: number
+	banners: HomeBanner[]
+	featured: VideoCard[]
+	originals: VideoCard[]
+}
+
+export type HomeExtra = {
+	at: number
+	latest: VideoCard[]
+	topics: TopicLite[]
+	hot: VideoCard[]
+}
+
+export type HomeCacheHandlers = {
+	alive: () => boolean
+	onFirst: (saved: HomeSnapshot) => void
+	onExtra: (extra: HomeExtra) => void
+}
+
+let snapshotTimer = 0
+
+export function restoreHomeCache(handlers: HomeCacheHandlers): void {
+	uni.getStorage({
+		key: HOME_KEY,
+		success: (res) => {
+			if (!handlers.alive()) {
+				return
+			}
+			try {
+				const saved = JSON.parse<HomeSnapshot>(res.data as string)
+				if (saved == null || !(saved.at > Date.now() - HOME_TTL_MS && saved.at <= Date.now())) {
+					return
+				}
+				if (!Array.isArray(saved.banners) || !Array.isArray(saved.featured) || !Array.isArray(saved.originals)) {
+					return
+				}
+				handlers.onFirst(saved)
+				const stamp = saved.at
+				uni.getStorage({
+					key: EXTRA_KEY,
+					success: (extra) => {
+						if (!handlers.alive()) {
+							return
+						}
+						try {
+							const rest = JSON.parse<HomeExtra>(extra.data as string)
+							if (rest == null || rest.at != stamp || !Array.isArray(rest.latest) || !Array.isArray(rest.hot) || !Array.isArray(rest.topics)) {
+								return
+							}
+							handlers.onExtra(rest)
+						} catch (_) { }
+					}
+				})
+			} catch (_) { }
+		}
+	})
+}
+
+export function saveHomeCacheSoon(at: number, banners: HomeBanner[], featured: VideoCard[], originals: VideoCard[], latest: VideoCard[], topics: TopicLite[], hot: VideoCard[]): void {
+	if (snapshotTimer != 0) {
+		clearTimeout(snapshotTimer)
+	}
+	snapshotTimer = setTimeout(() => {
+		snapshotTimer = 0
+		try {
+			const saved: HomeSnapshot = {
+				at: at,
+				banners: banners.slice(0, 8),
+				featured: featured.slice(0, 8),
+				originals: originals.slice(0, 8)
+			}
+			const more: HomeExtra = {
+				at: at,
+				latest: latest.slice(0, 8),
+				topics: topics.slice(0, 8),
+				hot: hot.slice(0, 8)
+			}
+			const extra = JSON.stringify(more)
+			if (extra != null && extra.length < 120000) {
+				uni.setStorage({ key: EXTRA_KEY, data: extra })
+			}
+			const raw = JSON.stringify(saved)
+			if (raw != null && raw.length < 180000) {
+				uni.setStorage({ key: HOME_KEY, data: raw })
+			}
+		} catch (_) { }
+	}, 420)
+}
+
+export function clearHomeCacheTimer(): void {
+	if (snapshotTimer != 0) {
+		clearTimeout(snapshotTimer)
+		snapshotTimer = 0
+	}
+}

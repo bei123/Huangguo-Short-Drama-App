@@ -8,10 +8,25 @@ import { runInNewContext } from 'node:vm'
 
 function load(path, names, env = {}) {
   let source = readFileSync(new URL('../' + path, import.meta.url), 'utf8')
-  if (path === 'common/crypto/image.uts') source = source.replace(/\/\/ #ifndef APP-ANDROID\s[\s\S]*?\/\/ #endif/g, '')
+  if (path === 'common/crypto/image.uts' || path === 'common/crypto/cover-load.uts') {
+    source = source.replace(/\/\/ #ifndef APP-ANDROID(?: \|\| APP-IOS)?\s[\s\S]*?\/\/ #endif/g, '')
+  }
   if (path.endsWith('.uvue')) source = source.split('<script setup lang="uts">')[1].split('</script>')[0]
   source = source.replace(/^\s*import\s+\{[^}]*\}\s+from\s+'[^']+'/gm, '').replace(/^export /gm, '')
   const code = stripTypeScriptTypes(source)
+  // 抽出模块要和页面共用同一套 uni / Date，否则补播和卡顿计时会对不上。
+  if (path === 'pages/swipe/swipe.uvue') {
+    const player = load('common/playback/swipe-player.uts', 'SwipePlayState,cloneSwipeItem,swipePlayerId', {
+      ...env, pendingIndex: env.pendingIndex ?? feed.pendingIndex
+    })
+    env = { ...env, ...player, swipeIdOf: player.swipePlayerId }
+  }
+  if (path === 'pages/detail/detail.uvue') {
+    const player = load('common/playback/detail-player.uts', 'DetailPlayState,acceptsDetailPlayerEvent,inferOrientFromStream', {
+      ...env, probeStreamPortrait: env.probeStreamPortrait ?? (async () => false)
+    })
+    env = { ...env, ...player, probeDetailOrient: player.inferOrientFromStream }
+  }
   return runInNewContext(code + '\n;({' + names + '})', { setTimeout, clearTimeout, ...env }, { filename: path })
 }
 
@@ -33,13 +48,25 @@ function runtime() {
     setSecureValue: (key, value) => { if (value) storage.set(key, value); else storage.delete(key) },
     removeSecureValue: key => storage.delete(key)
   }
-  const session = load('common/auth/session.uts', 'saveSession,clearSession,getUser,getToken,isLoggedIn,getSessionRevision', { uni, ...secure })
+  const session = load('common/auth/session.uts', 'saveSession,clearSession,getUser,getToken,isLoggedIn,requireLogin,getSessionRevision', { uni, ...secure })
   const progress = load('common/playback/progress.uts', 'progressOwner,loadPlayProgress,savePlayProgress,clearPlayProgress', { uni, ...session })
+  const seek = load('common/playback/seek.uts',
+    'haptic,touchPageX,touchPageY,ratioFromPageX,seekPreviewLeft,clearLiveSeekTimer,SPEED_FAST,SPEED_NORMAL',
+    { uni, clampSeekRatio: controls.clampSeekRatio })
+  const swipePlayer = load('common/playback/swipe-player.uts',
+    'SwipePlayState,cloneSwipeItem,swipePlayerId', { pendingIndex: feed.pendingIndex })
+  const detailPlayer = load('common/playback/detail-player.uts',
+    'DetailPlayState,acceptsDetailPlayerEvent,inferOrientFromStream',
+    { probeStreamPortrait: async () => false })
+  const homeCache = load('common/home/home-cache.uts',
+    'restoreHomeCache,saveHomeCacheSoon,clearHomeCacheTimer', { uni })
   const hooks = {}
   const pending = []
   const visits = []
   const env = {
-    uni, ...session, ...progress, ...controls, ...feed,
+    uni, ...session, ...progress, ...controls, ...feed, ...seek, ...swipePlayer, ...detailPlayer, ...homeCache,
+    ratioFromTrack: seek.ratioFromPageX, previewLeftOf: seek.seekPreviewLeft, clearSeekTimer: seek.clearLiveSeekTimer,
+    swipeIdOf: swipePlayer.swipePlayerId, probeDetailOrient: detailPlayer.inferOrientFromStream,
     ref: value => ({ value }), computed: get => ({ get value() { return get() } }),
     refreshLayout: noop, refreshTypeScale: noop, fontStyle: () => '',
     getWindowWidth: () => 390, getWindowHeight: () => 860,
@@ -342,11 +369,12 @@ test('封面索引拒绝目录穿越，命中后不扫描目录，缩略图请�
     assert.equal(opt.compressedWidth, 396)
     opt.success({ tempFilePath: '/temp/card.jpg' })
   }
-  const p = load('common/crypto/image.uts', 'restoreIndex,diskIndex,posterPreview', { ...env, setTimeout: noop })
-  await p.restoreIndex()
-  assert.equal(p.diskIndex.size, 1)
-  assert.equal(p.diskIndex.get('a12'), '/app/hg_covers/hg_a12.jpg')
-  const preview = () => p.posterPreview('/app/hg_covers/hg_a12.jpg', 120, () => true)
+  const cache = load('common/crypto/cover-cache.uts', 'restoreIndex,diskIndex', { ...env, setTimeout: noop, resolveCoverUrl: s => s })
+  const previewer = load('common/crypto/cover-load.uts', 'posterPreview', env)
+  await cache.restoreIndex()
+  assert.equal(cache.diskIndex.size, 1)
+  assert.equal(cache.diskIndex.get('a12'), '/app/hg_covers/hg_a12.jpg')
+  const preview = () => previewer.posterPreview('/app/hg_covers/hg_a12.jpg', 120, () => true)
   assert.deepEqual(await Promise.all([preview(), preview()]), ['/temp/card.jpg', '/temp/card.jpg'])
   assert.equal(compressed, 1)
 })
@@ -458,7 +486,7 @@ test('刷剧封面使用 540px WebP 预览，队列内失效请求不再解码',
     sizes.push(opt.compressedWidth)
     opt.success({ tempFilePath: '/temp/a.jpg' })
   }
-  const p = load('common/crypto/image.uts', 'posterPreview', env)
+  const p = load('common/crypto/cover-load.uts', 'posterPreview', env)
   assert.equal(await p.posterPreview('/a.webp', 180, () => true), '/temp/a.jpg')
   assert.equal(await p.posterPreview('/b.webp', 180, () => false), '/b.webp')
   assert.deepEqual(sizes, [540])
@@ -589,8 +617,16 @@ test('封面无效时清理临时文件并切换图源，不重复同步解密',
     o.success({ statusCode: 200, tempFilePath: '/tmp/' + requests.length })
   }
   env.uni.request = o => { fallback++; o.fail({ errMsg: 'unexpected' }) }
-  const p = load('common/crypto/image.uts', 'tryCoverUrls', {
-    ...env, HG_REFERER: '', getCoverCdnBase: () => 'https://bad.example',
+  const cache = load('common/crypto/cover-cache.uts',
+    'cacheIdentity,peekMemCover,ensureDiskReady,diskPathOf,rememberDiskPath,rememberCover,coverDir,urlKey',
+    { ...env, resolveCoverUrl: s => s })
+  const hosts = load('common/crypto/cover-hosts.uts', 'refreshCoverHosts,coverCandidates', {
+    ...env, publicGet: async () => { throw new Error('offline') },
+    setCoverCdnBase: noop, getCoverCdnBase: () => 'https://bad.example'
+  })
+  const p = load('common/crypto/cover-load.uts', 'tryCoverUrls', {
+    ...env, ...cache, ...hosts, HG_REFERER: '', resolveCoverUrl: s => s,
+    getCoverCdnBase: () => 'https://bad.example',
     decryptCoverFileAsync: async () => {
       if (requests.length === 1) throw new Error('java.lang.IllegalStateException: decrypt not image')
       return '/app/hg_covers/ok.jpg'

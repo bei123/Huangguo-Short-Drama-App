@@ -1,0 +1,102 @@
+import { PlaybackInfo } from '../models/video.uts'
+import { probeStreamPortrait } from './orient.uts'
+import { HG_REFERER } from '../http/config.uts'
+// #ifdef APP-ANDROID
+import { probeVideoSize } from '@/uni_modules/hg-edge'
+// #endif
+
+export type DetailPlayHost = {
+	isDisposed: () => boolean
+	isPageVisible: () => boolean
+	fetchPlayback: (id: string, ep: number) => Promise<PlaybackInfo>
+	onPrepare: (ep: number) => void
+	onReady: (ep: number, info: PlaybackInfo) => void
+	onFail: () => void
+	onFinally: (request: number) => void
+}
+
+export class DetailPlayState {
+	playRequest: number = 0
+
+	nextRequest(): number {
+		this.playRequest++
+		return this.playRequest
+	}
+
+	isCurrent(request: number): boolean {
+		return request == this.playRequest
+	}
+
+	dispose(): void {
+		this.playRequest++
+	}
+
+	async playEpisode(host: DetailPlayHost, videoId: string, ep: number, prefetch: Promise<PlaybackInfo | null> | null): Promise<void> {
+		const request = this.nextRequest()
+		host.onPrepare(ep)
+		try {
+			let info: PlaybackInfo | null = null
+			if (prefetch != null) {
+				info = await prefetch
+				if (host.isDisposed() || !this.isCurrent(request)) {
+					return
+				}
+			}
+			if (info == null) {
+				info = await host.fetchPlayback(videoId, ep)
+			}
+			if (host.isDisposed() || !this.isCurrent(request) || info == null) {
+				return
+			}
+			host.onReady(ep, info!)
+		} catch (_) {
+			if (host.isDisposed() || !this.isCurrent(request)) {
+				return
+			}
+			host.onFail()
+		} finally {
+			host.onFinally(request)
+		}
+	}
+}
+
+export function acceptsDetailPlayerEvent(pageVisible: boolean, playUrl: string, playerId: string, eventId: string): boolean {
+	return pageVisible && playUrl.length > 0 && (eventId.length == 0 || eventId == playerId)
+}
+
+export function parseVideoSize(size: string): number[] | null {
+	const x = size.indexOf('x')
+	if (x <= 0) {
+		return null
+	}
+	const w = parseFloat(size.substring(0, x))
+	const h = parseFloat(size.substring(x + 1))
+	if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) {
+		return null
+	}
+	return [w, h]
+}
+
+/** m3u8 RESOLUTION → 不行再 MediaPlayer 探测真实宽高 */
+export function inferOrientFromStream(url: string, epoch: number, stillCurrent: (epoch: number) => boolean, applyPortrait: (portrait: boolean) => void): void {
+	probeStreamPortrait(url).then((portrait) => {
+		if (!stillCurrent(epoch)) {
+			return
+		}
+		if (portrait != null) {
+			applyPortrait(portrait!)
+			return
+		}
+		// #ifdef APP-ANDROID
+		probeVideoSize(url, HG_REFERER).then((size) => {
+			if (!stillCurrent(epoch)) {
+				return
+			}
+			const parsed = parseVideoSize(size)
+			if (parsed != null) {
+				applyPortrait(parsed![1] > parsed![0])
+			}
+		})
+		// #endif
+	})
+}

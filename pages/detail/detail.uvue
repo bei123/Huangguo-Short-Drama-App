@@ -154,24 +154,14 @@
 							<text class="act-text" :class="showRatePanel || myScore > 0 ? 'act-text-on' : ''">{{myScore > 0 ? (myScore + '星') : '评分'}}</text>
 						</view>
 					</view>
-					<view v-if="showRatePanel" class="rate-panel" :class="rateAnimOn ? 'rate-panel-on' : ''">
-						<text class="rate-hint">轻点选择评分</text>
-						<view class="rate-stars">
-							<text
-								v-for="s in rateStars"
-								:key="s"
-								class="rate-star"
-								:class="s <= pendingScore ? 'rate-star-on' : ''"
-								@click="pickScore(s)"
-							>★</text>
-						</view>
-						<view class="rate-actions">
-							<text class="rate-cancel" @click="cancelRate">取消</text>
-							<view class="rate-ok" @click="submitRate">
-								<text class="rate-ok-text">提交</text>
-							</view>
-						</view>
-					</view>
+					<hg-rate-panel
+						:visible="showRatePanel"
+						:anim-on="rateAnimOn"
+						:pending-score="pendingScore"
+						@pick="pickScore"
+						@cancel="cancelRate"
+						@submit="submitRate"
+					></hg-rate-panel>
 					<view class="body-tabs">
 						<view class="body-tab" :class="bodyTab == 0 ? 'body-tab-on' : ''" hover-class="body-tab-press" @click="switchBodyTab(0)">
 							<text class="body-tab-text" :class="bodyTab == 0 ? 'body-tab-text-on' : ''">简介</text>
@@ -260,24 +250,25 @@
 
 <script setup lang="uts">
 	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
+	import {
+		haptic, touchPageX, ratioFromPageX as ratioFromTrack,
+		seekPreviewLeft as previewLeftOf, clearLiveSeekTimer as clearSeekTimer,
+		SPEED_FAST, SPEED_NORMAL
+	} from '../../common/playback/seek.uts'
+	import { DetailPlayState, DetailPlayHost, acceptsDetailPlayerEvent, inferOrientFromStream as probeDetailOrient } from '../../common/playback/detail-player.uts'
 	import { fetchVideoDetail, fetchPlayback } from '../../common/api/huangguo.uts'
 	import {
 		collectVideo, likeVideo, rateVideo, syncHistory, visitVideo,
 		fetchRelated
 	} from '../../common/api/interact.uts'
 	import { VideoDetail, VideoCard, PlaybackInfo } from '../../common/models/video.uts'
-	import { isLoggedIn, getUser } from '../../common/auth/session.uts'
+	import { isLoggedIn, getUser, requireLogin } from '../../common/auth/session.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
 	import { uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { progressOwner, loadPlayProgress, savePlayProgress, clearPlayProgress } from '../../common/playback/progress.uts'
-	import { probeStreamPortrait } from '../../common/playback/orient.uts'
-	import { HG_REFERER } from '../../common/http/config.uts'
 	import { DUR_PANEL, afterFrame, afterMs, clearTimer } from '../../common/ui/motion.uts'
-	// #ifdef APP-ANDROID
-	import { probeVideoSize } from '@/uni_modules/hg-edge'
-	// #endif
 
 	refreshLayout()
 	/** 进度条 / 标题条 / Tab 条；scroll-view 在 App 上需明确像素高才能滚 */
@@ -447,9 +438,8 @@
 	let playRequest = 0
 	let recordedRequest = -1
 	const speedBoost = ref(false)
-	const SPEED_FAST = 2.0
-	const SPEED_NORMAL = 1.0
 	const SPEED_HOLD_MS = 380
+	const detailPlay = new DetailPlayState()
 	let speedGestureActive = false
 	let speedLongPressFired = false
 	let speedHoldTimer: number = 0
@@ -508,7 +498,6 @@
 	const collected = ref(false)
 	const myScore = ref(0)
 	const pendingScore = ref(5)
-	const rateStars = [1, 2, 3, 4, 5]
 	const descExpanded = ref(false)
 	const commentReloadTick = ref(0)
 	const related = ref<VideoCard[]>([] as VideoCard[])
@@ -530,14 +519,6 @@
 		return '' + n
 	}
 
-	function requireLogin(): boolean {
-		if (isLoggedIn()) {
-			return true
-		}
-		uni.navigateTo({ url: '/pages/login/login' })
-		return false
-	}
-
 	function syncLocalState() {
 		const u = getUser()
 		if (u == null) {
@@ -550,67 +531,20 @@
 		collected.value = u.favoriteVideoIds.indexOf(vid) >= 0
 	}
 
-	function haptic(kind: string) {
-		try {
-			uni.vibrateShort({ type: kind })
-		} catch (_) { }
-	}
-
 	function syncSeekPreviewUi(r: number) {
 		const ratio = clampSeekRatio(r)
 		seekUiRatio.value = ratio
 		seekRatio.value = ratio
-		const trackW = playerW.value - PROG_PAD * 2
-		let left = PROG_PAD + ratio * trackW - PREVIEW_W / 2
-		const minL = PROG_PAD
-		const maxL = playerW.value - PROG_PAD - PREVIEW_W
-		if (left < minL) {
-			left = minL
-		}
-		if (left > maxL) {
-			left = maxL
-		}
-		seekPreviewLeft.value = left
+		seekPreviewLeft.value = previewLeftOf(ratio, PROG_PAD, playerW.value, PREVIEW_W)
 		seekPreviewTimeText.value = formatTime(ratio * playDuration.value)
 	}
 
 	function ratioFromPageX(pageX: number): number {
-		const left = PROG_PAD
-		const w = playerW.value - PROG_PAD * 2
-		if (w <= 0) {
-			return 0
-		}
-		let r = (pageX - left) / w
-		if (r < 0) {
-			r = 0
-		}
-		if (r > 1) {
-			r = 1
-		}
-		return r
-	}
-
-	function touchPageX(e: UniTouchEvent): number {
-		try {
-			if (e.touches.length > 0) {
-				return e.touches[0].pageX
-			}
-		} catch (_) { }
-		try {
-			if (e.changedTouches.length > 0) {
-				return e.changedTouches[0].pageX
-			}
-		} catch (_) { }
-		return 0
+		return ratioFromTrack(pageX, PROG_PAD, playerW.value)
 	}
 
 	function clearLiveSeekTimer() {
-		if (liveSeekTimer != 0) {
-			try {
-				clearTimeout(liveSeekTimer)
-			} catch (_) { }
-			liveSeekTimer = 0
-		}
+		liveSeekTimer = clearSeekTimer(liveSeekTimer)
 	}
 
 	function resetProgress() {
@@ -744,7 +678,7 @@
 	// 原生 video 卸载后仍可能送达上一集的事件。
 	function acceptsPlayerEvent(e: UniEvent): boolean {
 		const id = e.currentTarget?.id ?? ''
-		return pageVisible.value && playUrl.value.length > 0 && (id.length == 0 || id == playerId.value)
+		return acceptsDetailPlayerEvent(pageVisible.value, playUrl.value, playerId.value, id)
 	}
 
 	function onTimeUpdate(e: UniVideoTimeUpdateEvent) {
@@ -816,47 +750,14 @@
 		applyVideoOrient(portrait, true, epoch)
 	}
 
-	function applyOrientFromSizeString(size: string, epoch: number): boolean {
-		if (epoch != videoOrientEpoch) {
-			return false
-		}
-		const x = size.indexOf('x')
-		if (x <= 0) {
-			return false
-		}
-		const w = parseFloat(size.substring(0, x))
-		const h = parseFloat(size.substring(x + 1))
-		if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) {
-			return false
-		}
-		applyVideoOrient(h > w, false, epoch)
-		return true
-	}
-
 	/** m3u8 RESOLUTION → 不行再 MediaPlayer 探测真实宽高 */
 	function inferOrientFromStream(url: string) {
 		const epoch = videoOrientEpoch
 		if (videoOrientFromMeta) {
 			return
 		}
-		probeStreamPortrait(url).then((portrait) => {
-			if (epoch != videoOrientEpoch) {
-				return
-			}
-			if (portrait != null) {
-				applyVideoOrient(portrait!, false, epoch)
-				return
-			}
-			// #ifdef APP-ANDROID
-			probeVideoSize(url, HG_REFERER).then((size) => {
-				if (epoch != videoOrientEpoch) {
-					return
-				}
-				if (size.length > 0) {
-					applyOrientFromSizeString(size, epoch)
-				}
-			})
-			// #endif
+		probeDetailOrient(url, epoch, (cur: number): boolean => cur == videoOrientEpoch, (portrait: boolean) => {
+			applyVideoOrient(portrait, false, epoch)
 		})
 	}
 
@@ -1205,7 +1106,11 @@
 		closeRatePanel()
 	}
 
-	function pickScore(s: number) {
+	function pickScore(payload: string) {
+		const s = parseInt(payload)
+		if (isNaN(s) || s < 1 || s > 5) {
+			return
+		}
 		pendingScore.value = s
 	}
 
@@ -1317,40 +1222,40 @@
 	}
 
 	async function playEpisode(ep: number, prefetch: Promise<PlaybackInfo | null> | null) {
-		const request = ++playRequest
 		playLoading.value = true
 		playTip.value = '获取播放地址…'
-		destroyPlayer()
-		currentEp.value = ep
-		userPaused.value = false
-		if (bodyTab.value == 2) {
-			commentReloadTick.value = commentReloadTick.value + 1
-		}
-		try {
-			let info: PlaybackInfo | null = null
-			if (prefetch != null) {
-				info = await prefetch
-				if (request != playRequest) { return }
+		await detailPlay.playEpisode({
+			isDisposed: (): boolean => disposed,
+			isPageVisible: (): boolean => pageVisible.value,
+			fetchPlayback: (id: string, nextEp: number) => fetchPlayback(id, nextEp),
+			onPrepare: (nextEp: number) => {
+				playRequest = detailPlay.playRequest
+				destroyPlayer()
+				currentEp.value = nextEp
+				userPaused.value = false
+				if (bodyTab.value == 2) {
+					commentReloadTick.value = commentReloadTick.value + 1
+				}
+			},
+			onReady: (nextEp: number, info: PlaybackInfo) => {
+				prepareResumeTime(nextEp)
+				playUrl.value = info.url
+				playTip.value = ''
+				inferOrientFromStream(info.url)
+			},
+			onFail: () => {
+				playTip.value = '播放失败'
+				if (pageVisible.value) {
+					uni.showToast({ title: '播放失败', icon: 'none' })
+				}
+			},
+			onFinally: (request: number) => {
+				if (detailPlay.isCurrent(request)) {
+					playLoading.value = false
+				}
 			}
-			if (info == null) {
-				info = await fetchPlayback(videoId.value, ep)
-			}
-			if (request != playRequest || info == null) { return }
-			prepareResumeTime(ep)
-			playUrl.value = info.url
-			playTip.value = ''
-			inferOrientFromStream(info.url)
-		} catch (_) {
-			if (request != playRequest) { return }
-			playTip.value = '播放失败'
-			if (pageVisible.value) {
-				uni.showToast({ title: '播放失败', icon: 'none' })
-			}
-		} finally {
-			if (request == playRequest) {
-				playLoading.value = false
-			}
-		}
+		} as DetailPlayHost, videoId.value, ep, prefetch)
+		playRequest = detailPlay.playRequest
 	}
 
 	async function loadDetail() {
@@ -1477,7 +1382,8 @@
 
 	onUnload(() => {
 		disposed = true
-		playRequest++
+		detailPlay.dispose()
+		playRequest = detailPlay.playRequest
 		pageVisible.value = false
 		clearTimer(rateAnimTimer)
 		exitCustomFullscreen()
@@ -1819,43 +1725,6 @@
 		font-size: 11px;
 	}
 	.act-text-on { color: var(--hg-gold); }
-	.rate-panel {
-		margin-top: 10px;
-		padding: 14px;
-		background-color: var(--hg-surface);
-		border-radius: 12px;
-		border-width: 1px;
-		border-style: solid;
-		border-color: var(--hg-border);
-		opacity: 0;
-		transform: translateY(-6px);
-		transition-property: all;
-		transition-duration: 220ms;
-		transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
-	}
-	.rate-panel-on {
-		opacity: 1;
-		transform: translateY(0px);
-	}
-	.rate-hint { color: var(--hg-text-3); font-size: 12px; margin-bottom: 12px; }
-	.rate-stars { flex-direction: row; justify-content: space-between; padding: 0 12px; }
-	.rate-star { color: var(--hg-border); font-size: 30px; }
-	.rate-star-on { color: var(--hg-gold); }
-	.rate-actions {
-		flex-direction: row; justify-content: flex-end;
-		margin-top: 16px; align-items: center;
-	}
-	.rate-cancel { color: var(--hg-text-3); font-size: 14px; margin-right: 16px; padding: 8px; }
-	.rate-ok {
-		height: 44px;
-		padding-left: 20px;
-		padding-right: 20px;
-		background-color: var(--hg-gold);
-		border-radius: 10px;
-		align-items: center;
-		justify-content: center;
-	}
-	.rate-ok-text { color: var(--hg-on-gold); font-size: 14px; font-weight: bold; }
 	.tags { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
 	.tag {
 		background-color: var(--hg-surface); color: var(--hg-text-2); font-size: 11px;

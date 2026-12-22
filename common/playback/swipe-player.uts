@@ -1,0 +1,471 @@
+import { SwipeItem, pendingIndex } from './swipe-feed.uts'
+import { PlaybackInfo } from '../models/video.uts'
+
+export type MountedPlayer = { id: string, url: string, start: number }
+
+export type SwipePlayHost = {
+	getItems: () => SwipeItem[]
+	patchItem: (idx: number, mut: (it: SwipeItem) => void) => void
+	getCurrent: () => number
+	isPageVisible: () => boolean
+	isPaused: () => boolean
+	isSeeking: () => boolean
+	isSettling: () => boolean
+	isStarting: () => boolean
+	setStarting: (v: boolean) => void
+	isWarmNext: () => boolean
+	setWarmNext: (v: boolean) => void
+	isPreloadNext: () => boolean
+	setPreloadNext: (v: boolean) => void
+	getRetiringRequest: () => number
+	getPlayCurrent: () => number
+	setVideoInitialTime: (v: number) => void
+	afterMs: (ms: number, fn: () => void) => number
+	clearTimer: (id: number) => void
+	fetchPlayback: (id: string, ep: number, active: () => boolean) => Promise<PlaybackInfo>
+}
+
+export function cloneSwipeItem(src: SwipeItem): SwipeItem {
+	return {
+		id: src.id,
+		title: src.title,
+		cover: src.cover,
+		score: src.score,
+		episodeCount: src.episodeCount,
+		ep: src.ep,
+		playUrl: src.playUrl,
+		expiresAt: src.expiresAt,
+		freshUrl: src.freshUrl,
+		freshUntil: src.freshUntil,
+		playLoading: src.playLoading,
+		requestId: src.requestId,
+		playError: src.playError,
+		liked: src.liked,
+		collected: src.collected
+	} as SwipeItem
+}
+
+export function swipePlayerId(items: SwipeItem[], idx: number): string {
+	if (idx < 0 || idx >= items.length) {
+		return ''
+	}
+	return 'swipeVideo' + items[idx].requestId.toString()
+}
+
+export function networkDepthOf(kind: string): number {
+	const slow = kind == 'none' || kind == '2g' || kind == '3g'
+	if (slow) {
+		return 0
+	}
+	if (kind == 'wifi' || kind == '5g') {
+		return 2
+	}
+	return 1
+}
+
+export function playbackLocked(msg: string): boolean {
+	const text = msg.toLowerCase()
+	return text.indexOf('lock') >= 0 || text.indexOf('未解锁') >= 0 || text.indexOf('403') >= 0
+}
+
+export class SwipePlayState {
+	requestSerial: number = 0
+	listEpoch: number = 0
+	prefetchDepth: number = 2
+	networkDepth: number = 2
+	startupEpoch: number = 0
+	startupTimer: number = 0
+	stableSince: number = 0
+	stalledAt: number = 0
+	healthyAt: number = 0
+	renewing: number = 0
+	networkEpoch: number = 0
+	networkListener: number = -1
+	renewTimer: number = 0
+	host: SwipePlayHost | null = null
+
+	bind(host: SwipePlayHost): void {
+		this.host = host
+	}
+
+	private h(): SwipePlayHost | null {
+		return this.host
+	}
+
+	cancelStartup(): void {
+		const host = this.h()
+		this.startupEpoch++
+		if (host != null) {
+			host.clearTimer(this.startupTimer)
+			host.setStarting(false)
+		}
+		this.startupTimer = 0
+	}
+
+	startCurrent(idx: number): void {
+		const host = this.h()
+		if (host == null || host.isSettling()) {
+			return
+		}
+		const items = host.getItems()
+		if (!host.isPageVisible() || host.isPaused() || idx != host.getCurrent() || idx < 0 || idx >= items.length || items[idx].playUrl.length == 0) {
+			return
+		}
+		this.cancelStartup()
+		const epoch = this.startupEpoch
+		const id = swipePlayerId(items, idx)
+		host.setStarting(true)
+		const active = (): boolean => epoch == this.startupEpoch && host.isPageVisible() && !host.isPaused() && !host.isSeeking() && swipePlayerId(host.getItems(), host.getCurrent()) == id
+		this.startupTimer = host.afterMs(80, () => {
+			if (!active()) {
+				return
+			}
+			try { uni.createVideoContext(id).play() } catch (_) { }
+			if (!active()) {
+				return
+			}
+			this.startupTimer = host.afterMs(1500, () => {
+				if (!active()) {
+					return
+				}
+				try { uni.createVideoContext(id).play() } catch (_) { }
+				if (!active()) {
+					return
+				}
+				this.startupTimer = host.afterMs(8500, () => {
+					if (!active()) {
+						return
+					}
+					this.cancelStartup()
+					host.patchItem(host.getCurrent(), (x) => {
+						x.requestId = 0
+						x.playUrl = ''
+						x.playError = '播放超时'
+					})
+				})
+			})
+		})
+	}
+
+	async ensurePlay(idx: number): Promise<void> {
+		const host = this.h()
+		if (host == null || !host.isPageVisible()) {
+			return
+		}
+		const items = host.getItems()
+		if (idx < 0 || idx >= items.length) {
+			return
+		}
+		const it = items[idx]
+		const now = Date.now()
+		if (it.playLoading || it.playError == '本集未解锁') {
+			return
+		}
+		const expiring = it.expiresAt > 0 && it.expiresAt <= now + 15000
+		if (it.playUrl.length > 0 && !expiring) {
+			return
+		}
+		if (expiring && it.freshUntil > now + 15000) {
+			host.patchItem(idx, (x) => {
+				x.playUrl = x.freshUrl
+				x.requestId = ++this.requestSerial
+				x.expiresAt = x.freshUntil
+				x.freshUrl = ''
+				x.freshUntil = 0
+			})
+			this.startCurrent(idx)
+			return
+		}
+		const request = ++this.requestSerial
+		host.patchItem(idx, (x) => {
+			x.requestId = request
+			x.playUrl = ''
+			x.expiresAt = 0
+			x.freshUrl = ''
+			x.freshUntil = 0
+			x.playLoading = true
+			x.playError = ''
+		})
+		try {
+			const info = await host.fetchPlayback(it.id, it.ep > 0 ? it.ep : 1, (): boolean => {
+				return host.isPageVisible() && pendingIndex(host.getItems(), request) >= 0
+			})
+			const target = pendingIndex(host.getItems(), request)
+			if (target < 0) {
+				return
+			}
+			if (info.expiresAt > 0 && info.expiresAt <= Date.now()) {
+				throw new Error('expired playback')
+			}
+			host.patchItem(target, (x) => {
+				x.playUrl = info.url
+				x.expiresAt = info.expiresAt ?? 0
+				x.playLoading = false
+			})
+			this.startCurrent(target)
+		} catch (e) {
+			const target = pendingIndex(host.getItems(), request)
+			if (target < 0) {
+				return
+			}
+			host.patchItem(target, (x) => {
+				x.requestId = 0
+				x.playLoading = false
+				x.playError = playbackLocked('' + e) ? '本集未解锁' : '播放失败'
+			})
+		}
+	}
+
+	prefetchAround(center: number): void {
+		const host = this.h()
+		if (host == null) {
+			return
+		}
+		const items = host.getItems()
+		if (center >= 0 && center < items.length && items[center].playUrl.length > 0 && !host.isStarting() && this.stableSince == 0) {
+			this.startCurrent(center)
+		}
+		this.ensurePlay(center)
+		if (this.prefetchDepth >= 1) {
+			this.ensurePlay(center + 1)
+		}
+		if (this.prefetchDepth >= 2) {
+			this.ensurePlay(center + 2)
+		}
+	}
+
+	applyBudget(depth: number): void {
+		const host = this.h()
+		if (host == null) {
+			return
+		}
+		this.prefetchDepth = depth
+		host.setPreloadNext(depth > 0)
+		const c = host.getCurrent()
+		const items = host.getItems()
+		if (!host.isPageVisible() || c >= items.length) {
+			return
+		}
+		for (let i = c + 1; i <= c + 2 && i < items.length; i++) {
+			if (i <= c + depth) {
+				this.ensurePlay(i)
+			} else if (items[i].playLoading) {
+				host.patchItem(i, (x) => {
+					x.requestId = 0
+					x.playLoading = false
+				})
+			}
+		}
+	}
+
+	onWaiting(idx: number): void {
+		const host = this.h()
+		if (host == null || idx != host.getCurrent() || host.isPaused() || host.isSeeking()) {
+			return
+		}
+		this.stableSince = 0
+		host.setWarmNext(false)
+		if (!host.isStarting()) {
+			this.startCurrent(idx)
+		}
+		if (this.healthyAt > 0 || this.stalledAt == 0) {
+			this.stalledAt = Date.now()
+		}
+		this.healthyAt = 0
+		this.applyBudget(0)
+	}
+
+	networkChanged(kind: string): void {
+		const host = this.h()
+		if (host == null) {
+			return
+		}
+		this.networkDepth = networkDepthOf(kind)
+		const idx = host.getCurrent()
+		const items = host.getItems()
+		if (kind != 'none' && idx < items.length && items[idx].playUrl.length == 0) {
+			this.ensurePlay(idx)
+		}
+		this.applyBudget(this.stalledAt > 0 ? 0 : this.networkDepth)
+	}
+
+	async renewCurrent(): Promise<void> {
+		const host = this.h()
+		if (host == null || !host.isPageVisible() || host.isPaused() || this.stalledAt > 0) {
+			return
+		}
+		const idx = host.getCurrent()
+		const items = host.getItems()
+		if (idx >= items.length) {
+			return
+		}
+		const item = items[idx]
+		const now = Date.now()
+		if (item.playUrl.length == 0 || item.expiresAt <= 0 || item.expiresAt > now + 45000 || item.freshUntil > now + 15000) {
+			return
+		}
+		const id = item.requestId
+		if (id == 0 || this.renewing == id) {
+			return
+		}
+		const epoch = this.listEpoch
+		const active = (): boolean => host.isPageVisible() && epoch == this.listEpoch && host.getCurrent() == idx && idx < host.getItems().length && host.getItems()[idx].requestId == id
+		this.renewing = id
+		try {
+			const info = await host.fetchPlayback(item.id, Math.max(1, item.ep), active)
+			if (active() && info.expiresAt > Date.now() + 15000) {
+				host.patchItem(idx, (x) => {
+					x.freshUrl = info.url
+					x.freshUntil = info.expiresAt
+				})
+			}
+		} catch (_) { } finally {
+			if (this.renewing == id) {
+				this.renewing = 0
+			}
+		}
+	}
+
+	releaseFarVideos(keep: number): void {
+		const host = this.h()
+		if (host == null) {
+			return
+		}
+		const items = host.getItems()
+		for (let i = 0; i < items.length; i++) {
+			if (i >= keep - 1 && i <= keep + 2) {
+				continue
+			}
+			const it = items[i]
+			if (it.playUrl.length > 0 || it.playLoading) {
+				host.patchItem(i, (x) => {
+					x.requestId = 0
+					x.playUrl = ''
+					x.freshUrl = ''
+					x.freshUntil = 0
+					x.playLoading = false
+					x.playError = ''
+				})
+			}
+		}
+	}
+
+	shouldMountVideo(idx: number): boolean {
+		const host = this.h()
+		if (host == null) {
+			return false
+		}
+		const c = host.getCurrent()
+		const items = host.getItems()
+		if (idx == c && host.isSettling()) {
+			return false
+		}
+		if (host.getRetiringRequest() > 0 && idx >= 0 && idx < items.length && items[idx].requestId == host.getRetiringRequest()) {
+			return true
+		}
+		return idx == c || (host.isWarmNext() && host.isPreloadNext() && idx == c + 1)
+	}
+
+	shouldRenderSlide(idx: number): boolean {
+		const host = this.h()
+		if (host == null) {
+			return false
+		}
+		const c = host.getCurrent()
+		return host.isPageVisible() && idx >= c - 1 && idx <= c + 1
+	}
+
+	mountedPlayers(idx: number, videoInitialTime: number): MountedPlayer[] {
+		const result: MountedPlayer[] = []
+		const host = this.h()
+		if (host == null || !host.isPageVisible() || !this.shouldMountVideo(idx)) {
+			return result
+		}
+		const items = host.getItems()
+		if (idx < 0 || idx >= items.length) {
+			return result
+		}
+		const item = items[idx]
+		if (item.playUrl.length > 0 && item.requestId > 0) {
+			result.push({
+				id: swipePlayerId(items, idx),
+				url: item.playUrl,
+				start: idx == host.getCurrent() ? videoInitialTime : 0
+			} as MountedPlayer)
+		}
+		return result
+	}
+
+	shouldShowCover(idx: number, hasProgress: boolean): boolean {
+		const host = this.h()
+		if (host == null) {
+			return false
+		}
+		const items = host.getItems()
+		if (idx < 0 || idx >= items.length) {
+			return false
+		}
+		return this.shouldRenderSlide(idx) && (idx != host.getCurrent() || !hasProgress || items[idx].playUrl.length == 0)
+	}
+
+	acceptsSwipeEvent(idx: number, eventId: string): boolean {
+		const host = this.h()
+		if (host == null || !host.isPageVisible()) {
+			return false
+		}
+		const items = host.getItems()
+		if (idx < 0 || idx >= items.length || items[idx].playUrl.length == 0) {
+			return false
+		}
+		return eventId.length == 0 || eventId == swipePlayerId(items, idx)
+	}
+
+	noteProgress(t: number, paused: boolean, playCurrent: number): boolean {
+		const host = this.h()
+		if (host == null) {
+			return false
+		}
+		let warmed = false
+		if (!paused && t > 0 && t != playCurrent) {
+			if (host.isStarting()) {
+				this.cancelStartup()
+			}
+			if (this.stableSince == 0) {
+				this.stableSince = Date.now()
+			}
+			if (!host.isWarmNext() && host.isPreloadNext() && Date.now() - this.stableSince >= 1500) {
+				host.setWarmNext(true)
+				warmed = true
+			}
+		}
+		if (this.stalledAt > 0 && t > playCurrent && !paused) {
+			if (this.healthyAt == 0) {
+				this.healthyAt = Date.now()
+			}
+			const elapsed = this.healthyAt - this.stalledAt
+			const stable = Date.now() - this.healthyAt
+			if (stable >= (elapsed > 5000 ? 8000 : 3500)) {
+				this.stalledAt = 0
+				this.healthyAt = 0
+				this.applyBudget(this.networkDepth)
+			} else if (stable >= 1500 && this.prefetchDepth == 0) {
+				this.applyBudget(Math.min(1, this.networkDepth))
+			}
+		}
+		return warmed
+	}
+
+	resetStallBudget(): void {
+		const host = this.h()
+		this.stalledAt = 0
+		this.healthyAt = 0
+		this.prefetchDepth = this.networkDepth
+		if (host != null) {
+			host.setPreloadNext(this.networkDepth > 0)
+		}
+	}
+
+	bumpListEpoch(): void {
+		this.listEpoch++
+	}
+}

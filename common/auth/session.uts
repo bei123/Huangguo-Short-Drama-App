@@ -58,6 +58,15 @@ export function isLoggedIn(): boolean {
 	return getToken().length > 0
 }
 
+/** 未登录时跳转登录页，供评论、点赞等操作共用 */
+export function requireLogin(): boolean {
+	if (isLoggedIn()) {
+		return true
+	}
+	uni.navigateTo({ url: '/pages/login/login' })
+	return false
+}
+
 export function getUser(): HgUser | null {
 	if (cachedUser != null) {
 		return cachedUser

@@ -4,9 +4,21 @@
  *
  * 环境变量（可选覆盖）：
  *   PORT / BIND / UPSTREAM / CACHE_TTL_MS / HTTPS_PROXY / HTTP_PROXY
+ *   RATE_MAX / RATE_MAX_HEALTH
  */
 import http from 'node:http'
+import { pathToFileURL } from 'node:url'
 import { fetch as undiciFetch, ProxyAgent } from 'undici'
+import {
+	RATE_MAX,
+	RATE_MAX_HEALTH,
+	MAX_URL_LEN,
+	createRateLimiter,
+	extractEndpoints,
+	filterGoHomeBody,
+	isBlockedUA,
+	securityHeaders
+} from './guard.mjs'
 
 /** 默认走局域网代理；可用环境变量覆盖 */
 const DEFAULT_PROXY = 'http://192.168.0.51:7897'
@@ -16,12 +28,16 @@ const BIND = process.env.BIND || '127.0.0.1'
 const UPSTREAM = (process.env.UPSTREAM || 'https://huangguoai.com/api/site/go-home').trim()
 const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS || 5 * 60 * 1000)
 const PROXY = (process.env.HTTPS_PROXY || process.env.HTTP_PROXY || DEFAULT_PROXY).trim()
+const LIMIT_DATA = Number(process.env.RATE_MAX || RATE_MAX)
+const LIMIT_HEALTH = Number(process.env.RATE_MAX_HEALTH || RATE_MAX_HEALTH)
 
 const dispatcher = PROXY.length > 0 ? new ProxyAgent(PROXY) : undefined
+const allowRate = createRateLimiter()
 
 let cacheBody = ''
 let cacheAt = 0
 let cacheStatus = 0
+let inflight = null
 
 function cors(res) {
 	res.setHeader('Access-Control-Allow-Origin', '*')
@@ -29,55 +45,31 @@ function cors(res) {
 	res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type')
 }
 
+function applySecurity(res) {
+	const headers = securityHeaders()
+	for (const key of Object.keys(headers)) {
+		res.setHeader(key, headers[key])
+	}
+}
+
 function send(res, status, body, contentType = 'application/json; charset=utf-8') {
 	cors(res)
+	applySecurity(res)
 	res.writeHead(status, {
-		'Content-Type': contentType,
-		'Cache-Control': 'public, max-age=60'
+		'Content-Type': contentType
 	})
 	res.end(body)
 }
 
-/** 发布页/中转页：给人收藏用，不是站点 API */
-function isPublishPage(it, host) {
-	const label = String(it?.label || '')
-	const note = String(it?.note || '')
-	const text = label + note
-	if (/发布页|中转页/.test(text)) return true
-	if (host.endsWith('.pages.dev')) return true
-	if (host === 'huangguoai.ai' || host === 'www.huangguoai.ai') return true
-	if (/^hgai\d+\.com$/i.test(host)) return true
-	return false
-}
-
-function pushEndpoint(out, seen, it) {
-	let d = (it?.domain || it?.url || '').trim()
-	if (!d) return
-	if (!/^https?:\/\//i.test(d)) d = 'https://' + d
-	d = d.replace(/\/+$/, '')
-	const host = d.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase()
-	if (!host || seen.has(host)) return
-	if (isPublishPage(it, host)) return
-	seen.add(host)
-	out.push(d)
-}
-
-function extractEndpoints(raw) {
-	const out = []
-	const seen = new Set()
-	try {
-		const obj = JSON.parse(raw)
-		const data = obj?.data
-		if (!data) return out
-		// routes：国内可用站点；permanent 里保留主站/高速线路，丢掉发布页
-		if (Array.isArray(data.routes)) {
-			for (const it of data.routes) pushEndpoint(out, seen, it)
-		}
-		if (Array.isArray(data.permanent)) {
-			for (const it of data.permanent) pushEndpoint(out, seen, it)
-		}
-	} catch (_) {}
-	return out
+function clientIp(req) {
+	// 只在本机反代后信任转发头，避免客户端伪造 IP 绕过限流
+	if (BIND === '127.0.0.1' || BIND === '::1' || BIND === 'localhost') {
+		const real = String(req.headers['x-real-ip'] || '').trim()
+		if (real.length > 0) return real
+		const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()
+		if (xff.length > 0) return xff
+	}
+	return req.socket.remoteAddress || 'unknown'
 }
 
 async function pullUpstream() {
@@ -85,35 +77,43 @@ async function pullUpstream() {
 	if (cacheBody && now - cacheAt < CACHE_TTL_MS && cacheStatus >= 200 && cacheStatus < 300) {
 		return { status: cacheStatus, body: cacheBody, cached: true }
 	}
-	const headers = {
-		Accept: 'application/json',
-		Referer: 'https://huangguoai.com/',
-		'User-Agent': 'HuangguoRelay/1.0'
-	}
-	const opts = { method: 'GET', headers, bodyTimeout: 12000, headersTimeout: 12000 }
-	if (dispatcher) opts.dispatcher = dispatcher
-	const resp = await undiciFetch(UPSTREAM, opts)
-	const body = await resp.text()
-	cacheStatus = resp.status
-	cacheBody = body
-	cacheAt = now
-	return { status: resp.status, body, cached: false }
+	if (inflight) return inflight
+	inflight = (async () => {
+		const headers = {
+			Accept: 'application/json',
+			Referer: 'https://huangguoai.com/',
+			'User-Agent': 'HuangguoRelay/1.0'
+		}
+		const opts = { method: 'GET', headers, bodyTimeout: 12000, headersTimeout: 12000 }
+		if (dispatcher) opts.dispatcher = dispatcher
+		const resp = await undiciFetch(UPSTREAM, opts)
+		const body = await resp.text()
+		if (resp.status >= 200 && resp.status < 300) {
+			cacheStatus = resp.status
+			cacheBody = body
+			cacheAt = Date.now()
+		}
+		return { status: resp.status, body, cached: false }
+	})().finally(() => {
+		inflight = null
+	})
+	return inflight
 }
 
 async function handleGoHome(res) {
 	try {
 		const { status, body, cached } = await pullUpstream()
+		const out = status >= 200 && status < 300 ? filterGoHomeBody(body) : body
 		cors(res)
+		applySecurity(res)
 		res.writeHead(status, {
 			'Content-Type': 'application/json; charset=utf-8',
-			'Cache-Control': 'public, max-age=60',
-			'X-HG-Relay-Cache': cached ? 'HIT' : 'MISS',
-			'X-HG-Relay-Upstream': UPSTREAM
+			'X-HG-Relay-Cache': cached ? 'HIT' : 'MISS'
 		})
-		res.end(body)
+		res.end(out)
 	} catch (e) {
-		const msg = e instanceof Error ? e.message : String(e)
-		send(res, 502, JSON.stringify({ status: 0, msg: 'upstream fail: ' + msg }))
+		console.error('[hg-relay] go-home upstream fail', e instanceof Error ? e.message : e)
+		send(res, 502, JSON.stringify({ status: 0, msg: 'upstream fail' }))
 	}
 }
 
@@ -121,7 +121,7 @@ async function handleRoutes(res) {
 	try {
 		const { status, body } = await pullUpstream()
 		if (status < 200 || status >= 300) {
-			send(res, status, body)
+			send(res, status, JSON.stringify({ status: 0, msg: 'upstream fail' }))
 			return
 		}
 		const endpoints = extractEndpoints(body)
@@ -136,17 +136,27 @@ async function handleRoutes(res) {
 			})
 		)
 	} catch (e) {
-		const msg = e instanceof Error ? e.message : String(e)
-		send(res, 502, JSON.stringify({ status: 0, msg: 'upstream fail: ' + msg }))
+		console.error('[hg-relay] routes upstream fail', e instanceof Error ? e.message : e)
+		send(res, 502, JSON.stringify({ status: 0, msg: 'upstream fail' }))
 	}
 }
 
-const server = http.createServer(async (req, res) => {
-	const url = new URL(req.url || '/', 'http://localhost')
+export const server = http.createServer(async (req, res) => {
+	const rawUrl = req.url || '/'
+	if (rawUrl.length > MAX_URL_LEN) {
+		send(res, 414, JSON.stringify({ status: 0, msg: 'uri too long' }))
+		return
+	}
+
+	const url = new URL(rawUrl, 'http://localhost')
 	const path = url.pathname.replace(/\/+$/, '') || '/'
+	const ip = clientIp(req)
+	const healthPath = path === '/' || path === '/health'
+	const dataPath = path === '/go-home' || path === '/api/site/go-home' || path === '/routes'
 
 	if (req.method === 'OPTIONS') {
 		cors(res)
+		applySecurity(res)
 		res.writeHead(204)
 		res.end()
 		return
@@ -157,18 +167,25 @@ const server = http.createServer(async (req, res) => {
 		return
 	}
 
-	if (path === '/' || path === '/health') {
+	if (!allowRate(ip, healthPath ? LIMIT_HEALTH : LIMIT_DATA)) {
+		send(res, 429, JSON.stringify({ status: 0, msg: 'too many requests' }))
+		return
+	}
+
+	if (healthPath) {
 		send(
 			res,
 			200,
 			JSON.stringify({
 				status: 1,
-				service: 'hg-gohome-relay',
-				proxy: PROXY.length > 0,
-				upstream: UPSTREAM,
-				paths: ['/go-home', '/api/site/go-home', '/routes']
+				service: 'hg-gohome-relay'
 			})
 		)
+		return
+	}
+
+	if (dataPath && isBlockedUA(req.headers['user-agent'])) {
+		send(res, 403, JSON.stringify({ status: 0, msg: 'forbidden' }))
 		return
 	}
 
@@ -185,8 +202,14 @@ const server = http.createServer(async (req, res) => {
 	send(res, 404, JSON.stringify({ status: 0, msg: 'not found' }))
 })
 
-server.listen(PORT, BIND, () => {
-	console.log(`[hg-relay] http://${BIND}:${PORT}`)
-	console.log(`[hg-relay] upstream=${UPSTREAM}`)
-	console.log(`[hg-relay] proxy=${PROXY || '(direct)'}`)
-})
+server.headersTimeout = 10000
+server.requestTimeout = 15000
+
+const entry = process.argv[1] ? pathToFileURL(process.argv[1]).href : ''
+if (entry === import.meta.url) {
+	server.listen(PORT, BIND, () => {
+		console.log(`[hg-relay] http://${BIND}:${PORT}`)
+		console.log(`[hg-relay] upstream=${UPSTREAM}`)
+		console.log(`[hg-relay] proxy=${PROXY || '(direct)'}`)
+	})
+}

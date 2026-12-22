@@ -1,0 +1,255 @@
+import { publicGet } from '../http/client.uts'
+import { setCoverCdnBase, getCoverCdnBase } from '../http/config.uts'
+
+const COVER_BASE_KEY = 'hg_cover_base'
+const COVER_HOST_KEY = 'hg_cover_hosts'
+const COVER_FETCHED_AT_KEY = 'hg_cover_fetched_at'
+/** 图床配置本地有效期；过期后下次加载会重新打 /api/site/config */
+const COVER_TTL_MS = 6 * 60 * 60 * 1000
+
+/**
+ * 图床完全跟站点走：/api/site/config → data.webp
+ * base 优先，hosts 备用；冷启动先读上次成功缓存，再拉最新。
+ */
+let coverBase = ''
+let coverHosts: string[] = [] as string[]
+let coverFetchedAt = 0
+let coverHostTask: Promise<void> | null = null
+let coverHostForceTask: Promise<void> | null = null
+
+function hostOf(url: string): string {
+	const scheme = url.indexOf('://')
+	if (scheme < 0) {
+		return ''
+	}
+	const start = scheme + 3
+	let end = url.indexOf('/', start)
+	if (end < 0) {
+		end = url.length
+	}
+	return url.substring(start, end).toLowerCase()
+}
+
+function swapHost(url: string, host: string): string {
+	const scheme = url.indexOf('://')
+	if (scheme < 0) {
+		return url
+	}
+	const start = scheme + 3
+	const slash = url.indexOf('/', start)
+	if (slash < 0) {
+		return url.substring(0, start) + host
+	}
+	return url.substring(0, start) + host + url.substring(slash)
+}
+
+function listHas(list: string[], url: string): boolean {
+	for (let i = 0; i < list.length; i++) {
+		if (list[i] == url) {
+			return true
+		}
+	}
+	return false
+}
+
+export function coverCandidates(url: string): string[] {
+	const out: string[] = [] as string[]
+	const baseHost = hostOf(coverBase.length > 0 ? coverBase : getCoverCdnBase())
+	if (baseHost.length > 0) {
+		out.push(swapHost(url, baseHost))
+	}
+	for (let i = 0; i < coverHosts.length; i++) {
+		if (out.length >= 5) {
+			break
+		}
+		const host = coverHosts[i]
+		if (host == null || host.length == 0) {
+			continue
+		}
+		const next = swapHost(url, host)
+		if (!listHas(out, next)) {
+			out.push(next)
+		}
+	}
+	if (!listHas(out, url)) {
+		out.push(url)
+	}
+	return out
+}
+
+function isCoverConfigStale(): boolean {
+	if (coverFetchedAt <= 0) {
+		return true
+	}
+	return (Date.now() - coverFetchedAt) > COVER_TTL_MS
+}
+
+/**
+ * 从 /api/site/config → data.webp 动态拉图床。
+ * force=true 时无视进行中的请求与 TTL，失败换线/全挂时可重拉。
+ */
+export function refreshCoverHosts(force: boolean = false): Promise<void> {
+	if (force) {
+		if (coverHostForceTask != null) {
+			return coverHostForceTask!
+		}
+		const task = pullCoverHosts().then(() => {
+			coverHostForceTask = null
+			coverHostTask = null
+		}, () => {
+			coverHostForceTask = null
+			coverHostTask = null
+		})
+		coverHostForceTask = task
+		coverHostTask = task
+		return task
+	}
+	if (!isCoverConfigStale() && (coverBase.length > 0 || coverHosts.length > 0)) {
+		return Promise.resolve()
+	}
+	if (coverHostTask != null) {
+		return coverHostTask!
+	}
+	const task = pullCoverHosts().then(() => {
+		coverHostTask = null
+	}, () => {
+		coverHostTask = null
+	})
+	coverHostTask = task
+	return task
+}
+
+async function pullCoverHosts(): Promise<void> {
+	try {
+		const res = await publicGet('/api/site/config')
+		const data = res.getJSON('data')
+		if (data == null) {
+			return
+		}
+		const webp = data.getJSON('webp')
+		if (webp == null) {
+			return
+		}
+		applyWebpConfig(webp)
+		coverFetchedAt = Date.now()
+		uni.setStorageSync(COVER_FETCHED_AT_KEY, '' + coverFetchedAt)
+	} catch (_) {
+	}
+}
+
+function applyWebpConfig(webp: UTSJSONObject) {
+	const base = (webp.getString('base') ?? '').trim()
+	if (base.indexOf('http://') == 0 || base.indexOf('https://') == 0) {
+		coverBase = base
+		uni.setStorageSync(COVER_BASE_KEY, coverBase)
+		const picHost = preferPicHost(coverHostsFromArr(webp), hostOf(base))
+		if (picHost.length > 0) {
+			setCoverCdnBase('https://' + picHost)
+		} else {
+			setCoverCdnBase(base)
+		}
+	}
+	const hosts = coverHostsFromArr(webp)
+	if (hosts.length > 0) {
+		coverHosts = hosts
+		uni.setStorageSync(COVER_HOST_KEY, hosts.join(','))
+	}
+}
+
+function coverHostsFromArr(webp: UTSJSONObject): string[] {
+	const arr = webp.getArray('hosts')
+	const hosts: string[] = [] as string[]
+	if (arr == null) {
+		return hosts
+	}
+	const list = arr as Array<any>
+	for (let i = 0; i < list.length; i++) {
+		const item = list[i]
+		const host = normalizeHost(item != null ? ('' + item) : '')
+		if (host.length > 0 && !hostListed(hosts, host)) {
+			hosts.push(host)
+		}
+	}
+	return hosts
+}
+
+function preferPicHost(hosts: string[], fallback: string): string {
+	for (let i = 0; i < hosts.length; i++) {
+		const h = hosts[i]
+		if (h != null && h.indexOf('pic.') == 0) {
+			return h
+		}
+	}
+	if (hosts.length > 0 && hosts[0] != null) {
+		return hosts[0]!
+	}
+	return fallback
+}
+
+function normalizeHost(raw: string): string {
+	let s = raw.trim().toLowerCase()
+	if (s.indexOf('https://') == 0) {
+		s = s.substring('https://'.length)
+	} else if (s.indexOf('http://') == 0) {
+		s = s.substring('http://'.length)
+	}
+	const slash = s.indexOf('/')
+	if (slash >= 0) {
+		s = s.substring(0, slash)
+	}
+	if (s.indexOf('.') < 0) {
+		return ''
+	}
+	return s
+}
+
+function hostListed(list: string[], host: string): boolean {
+	for (let i = 0; i < list.length; i++) {
+		if (list[i] == host) {
+			return true
+		}
+	}
+	return false
+}
+
+function applyStoredCoverHosts() {
+	const atRaw = uni.getStorageSync(COVER_FETCHED_AT_KEY) as string | null
+	if (atRaw != null && (atRaw as string).length > 0) {
+		const n = parseFloat(atRaw as string)
+		if (!isNaN(n) && n > 0) {
+			coverFetchedAt = n as number
+		}
+	}
+	const base = uni.getStorageSync(COVER_BASE_KEY) as string | null
+	if (base != null && (base as string).indexOf('http') == 0) {
+		coverBase = (base as string).trim()
+	}
+	const raw = uni.getStorageSync(COVER_HOST_KEY) as string | null
+	const hosts: string[] = [] as string[]
+	if (raw != null && (raw as string).length > 0) {
+		const parts = (raw as string).split(',')
+		for (let i = 0; i < parts.length; i++) {
+			const part = parts[i]
+			if (part == null) {
+				continue
+			}
+			const host = normalizeHost(part)
+			if (host.length > 0 && !hostListed(hosts, host)) {
+				hosts.push(host)
+			}
+		}
+	}
+	if (hosts.length > 0) {
+		coverHosts = hosts
+	}
+	if (coverBase.length > 0) {
+		const picHost = preferPicHost(coverHosts, hostOf(coverBase))
+		if (picHost.length > 0) {
+			setCoverCdnBase('https://' + picHost)
+		} else {
+			setCoverCdnBase(coverBase)
+		}
+	}
+}
+
+applyStoredCoverHosts()
