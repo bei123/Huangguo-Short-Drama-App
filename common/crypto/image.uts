@@ -90,6 +90,30 @@ let scanning = false
 const DISK_BUDGET = 160 * 1024 * 1024
 const DISK_TTL = 14 * 86400000
 
+const INDEX_KEY = 'hg_cover_index_v1'
+let saveTimer = 0
+function persistIndex() {
+	if (saveTimer != 0) return
+	saveTimer = setTimeout(() => {
+		saveTimer = 0
+		const names: string[] = []
+		diskIndex.forEach((path: string) => {
+			names.push(path.substring(path.lastIndexOf('/') + 1))
+		})
+		uni.setStorage({ key: INDEX_KEY, data: names.join(',') })
+	}, 900)
+}
+
+// 只存文件名，应用沙箱路径变化时重新拼接。
+function indexNames(names: string[]) {
+	const dir = coverDir()
+	for (let i = 0; i < names.length; i++) {
+		const name = names[i]
+		if (!/^hg_[0-9a-f]+\.(jpg|png|webp|gif)$/.test(name)) continue
+		diskIndex.set(name.substring(3, name.lastIndexOf('.')), dir + '/' + name)
+	}
+}
+
 function pruneCovers(entries: DiskEntry[]) {
 	entries.sort((a: DiskEntry, b: DiskEntry): number => b.time - a.time)
 	let bytes = 0
@@ -142,6 +166,38 @@ function scanCovers(): Promise<void> {
 	})
 }
 
+let cleanupTimer = 0
+function scheduleCleanup() {
+	if (cleanupTimer != 0) return
+	cleanupTimer = setTimeout(() => {
+		cleanupTimer = 0
+		scanCovers().then(() => { persistIndex() })
+	}, 12000)
+}
+
+function restoreIndex(): Promise<void> {
+	scheduleCleanup()
+	return new Promise<void>((resolve) => {
+		// 旧版本首次升级仅枚举文件名，延后读取大小与时间。
+		const rebuild = () => {
+			uni.getFileSystemManager().readdir({
+				dirPath: coverDir(),
+				success: (res) => { indexNames(res.files); persistIndex(); resolve() },
+				fail: (_) => { resolve() }
+			})
+		}
+		uni.getStorage({
+			key: INDEX_KEY,
+			success: (res) => {
+				if (typeof res.data == 'string') indexNames((res.data as string).split(','))
+				if (diskIndex.size == 0) rebuild()
+				else resolve()
+			},
+			fail: (_) => { rebuild() }
+		})
+	})
+}
+
 /**
  * CDN 常带 ?auth_key= 时效签名，签名变了路径不变。
  * 缓存键去掉 query，避免同图反复下解密。
@@ -189,7 +245,7 @@ export function loadDecryptedCover(rawUrl: string, active: () => boolean = (): b
 		return pending.result
 	}
 	const clients: CoverClient[] = [client]
-	if (diskReady == null) diskReady = scanCovers()
+	if (diskReady == null) diskReady = restoreIndex()
 	const job = diskReady!.then(async (): Promise<string> => {
 		let acquired = false
 		try {
@@ -205,10 +261,11 @@ export function loadDecryptedCover(rawUrl: string, active: () => boolean = (): b
 			const path = await downloadThenDecrypt(url, id)
 			rememberCover(id, path)
 			diskIndex.set(key, path)
+			persistIndex()
 			diskWrites++
 			if (diskWrites >= 32 && !scanning) {
 				diskWrites = 0
-				scanCovers()
+				scheduleCleanup()
 			}
 			return path
 		} finally {
@@ -246,12 +303,86 @@ function rememberCover(id: string, path: string) {
 	}
 }
 
+const previews = new Map<string, string>()
+const previewJobs = new Map<string, Promise<string>>()
+const previewKeys: string[] = []
+let previewTail = Promise.resolve()
+let previewChecked = false
+let previewAvailable = true
+
+function supportsPosterPreview(): boolean {
+	if (!previewChecked) {
+		previewChecked = true
+		// 1101 自定义基座没有打入 uni-media，热更新只会更新资源包。
+		// #ifdef APP-ANDROID
+		const info = uni.getAppBaseInfo()
+		if (info.appVersionCode == '1101') previewAvailable = false
+		// #endif
+	}
+	return previewAvailable
+}
+
+function handlePreviewFailure(message: string) {
+	// 单张坏图不影响后续图片；只有缺少原生模块时才停止本次进程的压缩。
+	if (message.indexOf('uni-media') >= 0 && message.indexOf('模块不存在') >= 0) previewAvailable = false
+}
+
+// 小卡片使用按宽度分档的临时 JPEG。串行压缩，限制解码峰值，失败沿用原图。
+export function posterPreview(path: string, width: number, active: () => boolean): Promise<string> {
+	// #ifdef APP-ANDROID || APP-IOS
+	if (width <= 0 || width > 180 || (!path.endsWith('.jpg') && !path.endsWith('.webp'))) return Promise.resolve(path)
+	const pixels = width <= 96 ? 288 : (width <= 132 ? 396 : 540)
+	const key = path + ':' + pixels.toString()
+	const hit = previews.get(key)
+	if (hit != null) return Promise.resolve(hit)
+	const pending = previewJobs.get(key)
+	if (pending != null) return pending
+	const job = previewTail.then((): Promise<string> => {
+		if (!active() || !supportsPosterPreview()) return Promise.resolve(path)
+		return new Promise<string>((resolve) => {
+			uni.compressImage({
+				src: path, compressedWidth: pixels, quality: 86,
+				success: (res) => {
+					const temp = res.tempFilePath
+					if (temp.length == 0 || temp == path) { resolve(path); return }
+					previews.set(key, temp)
+					previewKeys.push(key)
+					if (previewKeys.length > 48) {
+						const old = previewKeys.shift()
+						if (old != null) {
+							const file = previews.get(old)
+							previews.delete(old)
+							if (file != null) uni.getFileSystemManager().unlink({ filePath: file, fail: (_) => { } })
+						}
+					}
+					resolve(temp)
+				},
+				fail: (err) => {
+					handlePreviewFailure(err.errMsg ?? '')
+					resolve(path)
+				}
+			})
+		})
+	}).catch((e: any): string => {
+		handlePreviewFailure('' + e)
+		return path
+	})
+	previewJobs.set(key, job)
+	previewTail = job.then(() => { previewJobs.delete(key) })
+	return job
+	// #endif
+	// #ifndef APP-ANDROID || APP-IOS
+	return Promise.resolve(path)
+	// #endif
+}
+
 /** 图片组件解码失败时丢掉坏缓存，避免下次还读同一份文件 */
 export function invalidateCoverFile(path: string): void {
 	if (path.length == 0) {
 		return
 	}
 	diskIndex.delete(path.substring(path.lastIndexOf('/') + 4, path.lastIndexOf('.')))
+	persistIndex()
 	const id = pathToId.get(path)
 	if (id != null) {
 		memCache.delete(id!)
@@ -322,20 +453,10 @@ function errorMessage(e: any): string {
 	return '' + e
 }
 
-function isTempPathError(msg: string): boolean {
-	if (msg.indexOf('temp missing') >= 0) {
-		return true
-	}
-	if (msg.indexOf('cover empty') >= 0) {
-		return true
-	}
-	if (msg.indexOf('stage fail') >= 0) {
-		return true
-	}
-	if (msg.indexOf('IllegalStateException') >= 0 && msg.indexOf('cover') >= 0) {
-		return true
-	}
-	return false
+function invalidCoverPayload(msg: string): boolean {
+	return msg.indexOf('decrypt not image') >= 0 || msg.indexOf('cover not binary') >= 0 ||
+		msg.indexOf('image too short') >= 0 || msg.indexOf('image block invalid') >= 0 ||
+		msg.indexOf('cover empty body') >= 0
 }
 
 async function downloadOne(url: string, cacheId: string): Promise<string> {
@@ -343,10 +464,9 @@ async function downloadOne(url: string, cacheId: string): Promise<string> {
 		return await downloadViaTempFile(url, cacheId)
 	} catch (e) {
 		const msg = errorMessage(e)
-		// 沙盒/模拟器上临时路径常读不到：改走 arraybuffer，不再把 temp missing 抛到控制台
-		if (isTempPathError(msg)) {
-			return await downloadViaRequest(url, cacheId)
-		}
+		// 已判定内容无效时让上层切换图源，不再从同一地址下载并同步解密。
+		if (invalidCoverPayload(msg)) throw e as Error
+		if (msg.indexOf('temp missing') >= 0 || msg.indexOf('stage fail') >= 0) return await downloadViaRequest(url, cacheId)
 		try {
 			return await downloadViaRequest(url, cacheId)
 		} catch (_) {
@@ -396,6 +516,13 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 					unlinkQuiet(temp)
 					resolve(saved)
 				}).catch((e: any) => {
+					const msg = errorMessage(e)
+					if (invalidCoverPayload(msg)) {
+						unlinkAny(stage)
+						unlinkQuiet(temp)
+						reject(new Error(msg))
+						return
+					}
 					let saved = ''
 					try {
 						saved = decryptStagedCover(stage, cacheId)
@@ -406,7 +533,6 @@ function downloadViaTempFile(url: string, cacheId: string): Promise<string> {
 						resolve(saved)
 						return
 					}
-					const msg = errorMessage(e)
 					reject(new Error(msg.length > 0 ? msg : 'cover decrypt fail'))
 				})
 			},

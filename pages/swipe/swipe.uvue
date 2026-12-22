@@ -17,7 +17,7 @@
 		</view>
 
 		<swiper
-			v-else
+			v-else-if="pageVisible"
 			class="swiper"
 			:style="fullStyle"
 			:vertical="true"
@@ -28,7 +28,7 @@
 			@change="onWindowChange"
 		>
 			<swiper-item v-for="slot in visibleSlides" :key="(seriesMode ? 'series_' : 'feed_') + slot.data.id + '_' + slot.data.ep">
-				<view class="slide" :style="fullStyle">
+				<view v-if="shouldRenderSlide(slot.index)" class="slide" :style="fullStyle">
 					<!-- 封面只解当前±1；底层垫色避免纯黑闪屏 -->
 					<view class="cover-layer">
 						<view class="cover-fallback"></view>
@@ -36,27 +36,29 @@
 							v-if="shouldShowCover(slot.index)"
 							:src="slot.data.cover"
 							:priority="slot.index == current ? 4 : 2"
+							:preview-width="180"
 							:width="winW"
 							:height="winH"
 							:radius="0"
 						></hg-cover>
 					</view>
 
+					<!-- 原生实例卸载后仍可能收到属性更新。使用默认的非自动播放、非静音状态，只通过上下文启动当前项。 -->
 					<video
-						v-if="pageVisible && shouldMountVideo(slot.index) && slot.data.playUrl.length > 0"
+						v-for="player in mountedPlayers(slot.index)"
+						:key="player.id"
 						class="player"
-						:id="swipePlayerId(slot.index)"
-						:src="slot.data.playUrl"
-						:initial-time="slot.index == current ? videoInitialTime : 0"
-						:autoplay="slot.index == current && !paused"
+						:id="player.id"
+						:src="player.url"
+						:initial-time="player.start"
 						:loop="true"
 						:controls="false"
 						:show-center-play-btn="false"
 						:enable-progress-gesture="false"
-						:muted="slot.index != current"
 						:http-cache="true"
 						object-fit="contain"
 						@loadedmetadata="onVideoReady(slot.index, $event)"
+						@waiting="onWaiting(slot.index, $event)"
 						@play="onPlay(slot.index, $event)"
 						@pause="onPause(slot.index)"
 						@error="onPlayError(slot.index, $event)"
@@ -96,8 +98,8 @@
 					</view>
 
 					<!-- 加载 / 错误：半透明胶囊，不挡封面 -->
-					<view v-if="slot.index == current && (slot.data.playLoading || slot.data.playError.length > 0)" class="center-tip">
-						<text class="center-tip-text">{{slot.data.playLoading ? '即将开播…' : slot.data.playError}}</text>
+					<view v-if="slot.index == current && (slot.data.playLoading || slot.data.playError.length > 0 || (starting && !paused))" class="center-tip">
+						<text class="center-tip-text">{{slot.data.playError.length > 0 ? slot.data.playError : '即将开播…'}}</text>
 						<text v-if="slot.data.playError.length > 0" class="center-tip-sub" @click.stop="retryPlay(slot.index)">点此重试</text>
 					</view>
 
@@ -251,17 +253,20 @@
 	}
 
 	const preloadNext = ref(true)
+	const warmNext = ref(false)
+	const starting = ref(false)
+	const hasProgress = ref(false)
+	let startupTimer = 0
+	let startupEpoch = 0
+	let stableSince = 0
 	let prefetchDepth = 2
-	function updateNetworkBudget() {
-		uni.getNetworkType({
-			success: (res) => {
-				const kind = res.networkType
-				const slow = kind == 'none' || kind == '2g' || kind == '3g'
-				preloadNext.value = !slow
-				prefetchDepth = slow ? 0 : (kind == 'wifi' || kind == '5g' ? 2 : 1)
-			}
-		})
-	}
+	let networkDepth = 2
+	let networkListener = -1
+	let networkEpoch = 0
+	let stalledAt = 0
+	let healthyAt = 0
+	let renewTimer = 0
+	let renewing = 0
 	let feedSnapshot: SwipeItem[] = [] as SwipeItem[]
 	let feedCurrent = 0
 	let feedPage = 1
@@ -511,25 +516,12 @@
 		longPressFired = false
 	}
 
-	function onTimeUpdate(idx: number, e: UniVideoTimeUpdateEvent) {
-		if (idx != current.value || seeking.value || !acceptsSwipeEvent(idx, e)) {
-			return
-		}
-		try {
-			const t = e.detail.currentTime
-			playCurrent.value = t
-			if (e.detail.duration > 0) {
-				playDuration.value = e.detail.duration
-			}
-			const now = Date.now()
-			if (now - lastUiProgMs >= UI_PROG_GAP_MS) {
-				lastUiProgMs = now
-				uiPlayCurrent.value = t
-			}
-		} catch (_) { }
-	}
-
 	function resetProgress() {
+		hasProgress.value = false
+		stalledAt = 0
+		healthyAt = 0
+		prefetchDepth = networkDepth
+		preloadNext.value = networkDepth > 0
 		clearLiveSeekTimer()
 		pendingSeekT = -1
 		playCurrent.value = 0
@@ -602,6 +594,7 @@
 			episodeCount: src.episodeCount,
 			ep: src.ep,
 			playUrl: src.playUrl,
+			expiresAt: src.expiresAt, freshUrl: src.freshUrl, freshUntil: src.freshUntil,
 			playLoading: src.playLoading,
 			requestId: src.requestId,
 			playError: src.playError,
@@ -612,15 +605,42 @@
 		items.value[idx] = next
 	}
 
+	// 新建播放器的原生配置会延迟写入。滑走先暂停，最多为一个相邻实例留出收尾时间。
+	const retiringRequest = ref(0)
+	const settling = ref(false)
+	let lastChangeAt = 0
+	let settleTimer = 0
+	function clearSettle() {
+		clearTimer(settleTimer)
+		settleTimer = 0
+		settling.value = false
+	}
 	function shouldMountVideo(idx: number): boolean {
 		const c = current.value
-		// 只挂当前 + 下一条预载；上一条必须卸掉，否则原生播放器不会销毁
-		return idx == c || (preloadNext.value && idx == c + 1)
+		if (idx == c && settling.value) return false
+		if (retiringRequest.value > 0 && idx >= 0 && idx < items.value.length && items.value[idx].requestId == retiringRequest.value) return true
+		return idx == c || (warmNext.value && preloadNext.value && idx == c + 1)
+	}
+
+	function shouldRenderSlide(idx: number): boolean {
+		const c = current.value
+		return pageVisible.value && idx >= c - 1 && idx <= c + 1
+	}
+
+	// 用请求标识隔离原生组件。地址清空时直接移除节点，旧组件不会收到空 src。
+	type MountedPlayer = { id: string, url: string, start: number }
+	function mountedPlayers(idx: number): MountedPlayer[] {
+		const result: MountedPlayer[] = []
+		if (!pageVisible.value || !shouldMountVideo(idx) || idx < 0 || idx >= items.value.length) return result
+		const item = items.value[idx]
+		if (item.playUrl.length > 0 && item.requestId > 0) {
+			result.push({ id: swipePlayerId(idx), url: item.playUrl, start: idx == current.value ? videoInitialTime.value : 0 } as MountedPlayer)
+		}
+		return result
 	}
 
 	function shouldShowCover(idx: number): boolean {
-		const c = current.value
-		return idx >= c - 1 && idx <= c + 1
+		return shouldRenderSlide(idx) && (idx != current.value || !hasProgress.value || items.value[idx].playUrl.length == 0)
 	}
 
 	function requireLogin(): boolean {
@@ -653,8 +673,51 @@
 		} catch (_) { }
 	}
 
+	function cancelStartup() {
+		startupEpoch++
+		clearTimer(startupTimer)
+		startupTimer = 0
+		starting.value = false
+	}
+
+	// 按请求标识定位，列表裁剪会改变下标。只在进度尚未推进时补播。
+	function startCurrent(idx: number) {
+		if (settling.value) return
+		if (!pageVisible.value || paused.value || idx != current.value || idx < 0 || idx >= items.value.length || items.value[idx].playUrl.length == 0) return
+		cancelStartup()
+		const epoch = startupEpoch
+		const id = swipePlayerId(idx)
+		starting.value = true
+		const active = (): boolean => epoch == startupEpoch && pageVisible.value && !paused.value && !seeking.value && swipePlayerId(current.value) == id
+		startupTimer = afterMs(80, () => {
+			if (!active()) return
+			try { uni.createVideoContext(id).play() } catch (_) { }
+			if (!active()) return
+			startupTimer = afterMs(1500, () => {
+				if (!active()) return
+				try { uni.createVideoContext(id).play() } catch (_) { }
+				if (!active()) return
+				startupTimer = afterMs(8500, () => {
+					if (!active()) return
+					cancelStartup()
+					patchItem(current.value, (x) => {
+						x.requestId = 0
+						x.playUrl = ''
+						x.playError = '播放超时'
+					})
+				})
+			})
+		})
+	}
+
 	// 切换数据源时取消旧列表的分页、延迟播放和未完成的地址请求。
 	function resetListTasks() {
+		cancelStartup()
+		clearSettle()
+		lastChangeAt = 0
+		retiringRequest.value = 0
+		warmNext.value = false
+		stableSince = 0
 		listEpoch++
 		loadingMore.value = false
 		playbackTimers.clear()
@@ -672,10 +735,28 @@
 	async function ensurePlay(idx: number) {
 		if (!pageVisible.value || idx < 0 || idx >= items.value.length) { return }
 		const it = items.value[idx]
-		if (it.playUrl.length > 0 || it.playLoading || it.playError == '本集未解锁') { return }
+		const now = Date.now()
+		if (it.playLoading || it.playError == '本集未解锁') return
+		const expiring = it.expiresAt > 0 && it.expiresAt <= now + 15000
+		if (it.playUrl.length > 0 && !expiring) return
+		if (expiring && it.freshUntil > now + 15000) {
+			patchItem(idx, (x) => {
+				x.playUrl = x.freshUrl
+				x.requestId = ++requestSerial
+				x.expiresAt = x.freshUntil
+				x.freshUrl = ''
+				x.freshUntil = 0
+			})
+			startCurrent(idx)
+			return
+		}
 		const request = ++requestSerial
 		patchItem(idx, (x) => {
 			x.requestId = request
+			x.playUrl = ''
+			x.expiresAt = 0
+			x.freshUrl = ''
+			x.freshUntil = 0
 			x.playLoading = true
 			x.playError = ''
 		})
@@ -685,10 +766,13 @@
 			})
 			const target = pendingIndex(items.value, request)
 			if (target < 0) { return }
+			if (info.expiresAt > 0 && info.expiresAt <= Date.now()) throw new Error("expired playback")
 			patchItem(target, (x) => {
 				x.playUrl = info.url
+				x.expiresAt = info.expiresAt ?? 0
 				x.playLoading = false
 			})
+			startCurrent(target)
 		} catch (e) {
 			const target = pendingIndex(items.value, request)
 			if (target < 0) { return }
@@ -704,9 +788,114 @@
 
 	/** 当前条及后续 1～2 条拉播放地址 */
 	function prefetchAround(center: number) {
+		if (center >= 0 && center < items.value.length && items.value[center].playUrl.length > 0 && !starting.value && stableSince == 0) startCurrent(center)
 		ensurePlay(center)
 		if (prefetchDepth >= 1) ensurePlay(center + 1)
 		if (prefetchDepth >= 2) ensurePlay(center + 2)
+	}
+
+	function applyBudget(depth: number) {
+		prefetchDepth = depth
+		preloadNext.value = depth > 0
+		const c = current.value
+		if (!pageVisible.value || c >= items.value.length) return
+		for (let i = c + 1; i <= c + 2 && i < items.value.length; i++) {
+			if (i <= c + depth) ensurePlay(i)
+			else if (items.value[i].playLoading) {
+				patchItem(i, (x) => { x.requestId = 0; x.playLoading = false })
+			}
+		}
+	}
+
+	function onWaiting(idx: number, e: UniEvent) {
+		if (idx != current.value || paused.value || seeking.value || !acceptsSwipeEvent(idx, e)) return
+		stableSince = 0
+		warmNext.value = false
+		if (!starting.value) startCurrent(idx)
+		if (healthyAt > 0 || stalledAt == 0) stalledAt = Date.now()
+		healthyAt = 0
+		applyBudget(0)
+	}
+
+	function networkChanged(kind: string) {
+		const slow = kind == 'none' || kind == '2g' || kind == '3g'
+		networkDepth = slow ? 0 : (kind == 'wifi' || kind == '5g' ? 2 : 1)
+		const idx = current.value
+		if (kind != 'none' && idx < items.value.length && items.value[idx].playUrl.length == 0) ensurePlay(idx)
+		applyBudget(stalledAt > 0 ? 0 : networkDepth)
+	}
+
+	// 续签结果先暂存，当前视频不换源，避免重播和播放位置跳动。
+	async function renewCurrent() {
+		const idx = current.value
+		if (!pageVisible.value || paused.value || stalledAt > 0 || idx >= items.value.length) return
+		const item = items.value[idx]
+		const now = Date.now()
+		if (item.playUrl.length == 0 || item.expiresAt <= 0 || item.expiresAt > now + 45000 || item.freshUntil > now + 15000) return
+		const id = item.requestId
+		if (id == 0 || renewing == id) return
+		const epoch = listEpoch
+		const active = (): boolean => pageVisible.value && epoch == listEpoch && current.value == idx && idx < items.value.length && items.value[idx].requestId == id
+		renewing = id
+		try {
+			const info = await fetchPlayback(item.id, Math.max(1, item.ep), active)
+			if (active() && info.expiresAt > Date.now() + 15000) {
+				patchItem(idx, (x) => { x.freshUrl = info.url; x.freshUntil = info.expiresAt })
+			}
+		} catch (_) { } finally {
+			if (renewing == id) renewing = 0
+		}
+	}
+
+	function updateNetworkBudget() {
+		const epoch = ++networkEpoch
+		if (networkListener < 0) {
+			networkListener = uni.onNetworkStatusChange((res) => {
+				networkEpoch++
+				if (pageVisible.value) networkChanged(res.isConnected ? res.networkType : 'none')
+			})
+		}
+		uni.getNetworkType({ success: (res) => {
+			if (epoch == networkEpoch && pageVisible.value) networkChanged(res.networkType)
+		} })
+		if (renewTimer == 0) renewTimer = setInterval(() => { renewCurrent() }, 15000)
+	}
+
+	function onTimeUpdate(idx: number, e: UniVideoTimeUpdateEvent) {
+		if (idx != current.value || seeking.value || !acceptsSwipeEvent(idx, e)) {
+			return
+		}
+		try {
+			const t = e.detail.currentTime
+			if (!paused.value && t > 0 && t != playCurrent.value) {
+				if (!hasProgress.value) hasProgress.value = true
+				if (starting.value) cancelStartup()
+				if (stableSince == 0) stableSince = Date.now()
+				// 快速划过时只预取地址，不创建下一条原生解码器。
+				if (!warmNext.value && preloadNext.value && Date.now() - stableSince >= 1500) warmNext.value = true
+			}
+			if (stalledAt > 0 && t > playCurrent.value && !paused.value) {
+				if (healthyAt == 0) healthyAt = Date.now()
+				const elapsed = healthyAt - stalledAt
+				const stable = Date.now() - healthyAt
+				if (stable >= (elapsed > 5000 ? 8000 : 3500)) {
+					stalledAt = 0
+					healthyAt = 0
+					applyBudget(networkDepth)
+				} else if (stable >= 1500 && prefetchDepth == 0) {
+					applyBudget(Math.min(1, networkDepth))
+				}
+			}
+			playCurrent.value = t
+			if (e.detail.duration > 0) {
+				playDuration.value = e.detail.duration
+			}
+			const now = Date.now()
+			if (now - lastUiProgMs >= UI_PROG_GAP_MS) {
+				lastUiProgMs = now
+				uiPlayCurrent.value = t
+			}
+		} catch (_) { }
 	}
 
 	/** 切 Tab 时停掉当前已挂载播放器（保留当前进度，不 seek） */
@@ -969,6 +1158,11 @@
 	}
 
 	function togglePause(idx: number) {
+		if (settling.value && idx == current.value) {
+			clearSettle()
+			startCurrent(idx)
+			return
+		}
 		if (speedBoost.value || seeking.value || commentOpen.value) {
 			return
 		}
@@ -981,6 +1175,8 @@
 		}
 		const next = !paused.value
 		paused.value = next
+		if (next) cancelStartup()
+		else if (stableSince == 0) startCurrent(idx)
 		haptic('light')
 		try {
 			const ctx = uni.createVideoContext(swipePlayerId(idx))
@@ -1024,7 +1220,7 @@
 				} catch (_) { }
 			}
 		} else if (idx == current.value + 1) {
-			// 下一条预载起播：立刻静音停住，保留缓冲
+			// 预载项若意外起播，立即暂停并保留缓冲。
 			pauseVideoAt(idx)
 		} else {
 			stopVideoAt(idx)
@@ -1036,6 +1232,9 @@
 	}
 
 	function retryPlay(idx: number) {
+		if (idx != current.value || !pageVisible.value) return
+		videoInitialTime.value = playCurrent.value
+		paused.value = false
 		patchItem(idx, (x) => {
 			x.requestId = 0
 			x.playUrl = ''
@@ -1056,6 +1255,8 @@
 				patchItem(i, (x) => {
 					x.requestId = 0
 					x.playUrl = ''
+					x.freshUrl = ''
+					x.freshUntil = 0
 					x.playLoading = false
 					x.playError = ''
 				})
@@ -1149,28 +1350,42 @@
 		} catch (_) { }
 		const prev = current.value
 		if (!pageVisible.value || idx < 0 || idx >= items.value.length || idx == prev) { return }
+		const now = Date.now()
+		const preloaded = shouldMountVideo(idx) && items.value[idx].playUrl.length > 0
+		const rapid = lastChangeAt > 0 && now - lastChangeAt < 1500 && !preloaded
+		lastChangeAt = now
+		clearSettle()
 		playbackTimers.clear()
 		if (speedBoost.value) {
 			setRate(prev, SPEED_NORMAL)
 		}
-		// 当前和下一条之外没有播放器，不必逐条创建原生上下文。
-		stopVideoAt(prev)
-		if (prev + 1 != idx && prev + 1 < items.value.length) {
-			stopVideoAt(prev + 1)
+		retiringRequest.value = 0
+		if (starting.value && Math.abs(prev - idx) == 1 && items.value[prev].playUrl.length > 0) {
+			retiringRequest.value = items.value[prev].requestId
+			playbackTimers.after(() => { retiringRequest.value = 0 }, 450)
 		}
+		pauseVideoAt(prev)
+		cancelStartup()
+		warmNext.value = false
+		stableSince = 0
 		current.value = idx
 		paused.value = false
 		speedBoost.value = false
 		resetProgress()
+		// 连续滑动时保留封面与地址预取，只为最终停留项创建解码器。点击可立即起播。
+		if (rapid) {
+			settling.value = true
+			settleTimer = afterMs(1200, () => {
+				settleTimer = 0
+				settling.value = false
+				startCurrent(current.value)
+			})
+		}
 		if (idx > 0) {
 			dismissSwipeHint()
 		}
 		prefetchAround(idx)
 		releaseFarVideos(idx)
-		// 已预载的下一条不会再次触发 loadedmetadata，切换后立即恢复。
-		if (shouldMountVideo(idx) && items.value[idx].playUrl.length > 0) {
-			try { uni.createVideoContext(swipePlayerId(idx)).play() } catch (_) { }
-		}
 		if (idx >= items.value.length - 3) {
 			loadMore()
 		} else {
@@ -1188,6 +1403,13 @@
 
 	function onPlayError(idx: number, e: UniEvent) {
 		if (!acceptsSwipeEvent(idx, e)) { return }
+		if (idx == current.value) cancelStartup()
+		const it = items.value[idx]
+		if (idx == current.value && it.expiresAt > 0 && it.expiresAt <= Date.now() + 15000) {
+			videoInitialTime.value = playCurrent.value
+			ensurePlay(idx)
+			return
+		}
 		patchItem(idx, (x) => {
 			x.requestId = 0
 			x.playUrl = ''
@@ -1336,18 +1558,19 @@
 		paused.value = false
 		resumeOnShow = false
 		const idx = current.value
+		startCurrent(idx)
+		const resumeId = swipePlayerId(idx)
 		const seekTo = playCurrent.value
 		videoInitialTime.value = seekTo > 0.5 ? seekTo : 0
 		playbackTimers.after(() => {
-			if (!pageVisible.value || current.value != idx || paused.value) {
+			if (!pageVisible.value || current.value != idx || paused.value || seeking.value || swipePlayerId(idx) != resumeId || items.value[idx].playUrl.length == 0) {
 				return
 			}
 			try {
-				const ctx = uni.createVideoContext(swipePlayerId(idx))
+				const ctx = uni.createVideoContext(resumeId)
 				if (seekTo > 0.5) {
 					ctx.seek(seekTo)
 				}
-				ctx.play()
 			} catch (_) { }
 			// 续播完成后清掉，避免后续 remount 反复 seek
 			videoInitialTime.value = 0
@@ -1362,9 +1585,9 @@
 	})
 
 	onShow(() => {
-		updateNetworkBudget()
 		syncSwipeLayout()
 		pageVisible.value = true
+		updateNetworkBudget()
 		// 顶栏叠在视频上：始终浅色状态栏图标，否则浅色主题下看不清
 		enableAppImmersiveEdge(true)
 		try {
@@ -1389,6 +1612,13 @@
 	})
 
 	function suspendSwipe() {
+		networkEpoch++
+		if (networkListener >= 0) uni.offNetworkStatusChange(networkListener)
+		networkListener = -1
+		if (renewTimer != 0) clearInterval(renewTimer)
+		renewTimer = 0
+		stalledAt = 0
+		healthyAt = 0
 		if (pageVisible.value) {
 			resumeOnShow = !paused.value
 			endSpeedBoost()
@@ -1396,6 +1626,18 @@
 		}
 		pageVisible.value = false
 		paused.value = true
+		hasProgress.value = false
+		// 仅保留当前集续播地址，返回时重新按网络预算预取。
+		for (let i = 0; i < items.value.length; i++) {
+			if (i == current.value || items.value[i].playUrl.length == 0) continue
+			patchItem(i, (x) => {
+				x.requestId = 0
+				x.playUrl = ''
+				x.freshUrl = ''
+				x.freshUntil = 0
+				x.expiresAt = 0
+			})
+		}
 		gestureActive = false
 		seeking.value = false
 		clearLiveSeekTimer()

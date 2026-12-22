@@ -116,7 +116,7 @@
 					</view>
 				</list-item>
 
-				<list-item v-if="latest.length > 0" class="section home-block">
+				<list-item v-if="belowFoldReady && latest.length > 0" class="section home-block">
 					<view class="section-head">
 						<text class="section-title" :style="sectionFontStyle">最近上新</text>
 						<text class="section-more" @click="goLatest">更多</text>
@@ -137,7 +137,7 @@
 					</scroll-view>
 				</list-item>
 
-				<list-item v-if="hotList.length > 0" class="section home-block">
+				<list-item v-if="belowFoldReady && hotList.length > 0" class="section home-block">
 					<view class="section-head">
 						<text class="section-title" :style="sectionFontStyle">热播短剧</text>
 						<text class="section-more" @click="goRank">更多</text>
@@ -153,7 +153,7 @@
 					</view>
 				</list-item>
 
-				<list-item v-if="topicRec.length > 0" class="section home-block">
+				<list-item v-if="belowFoldReady && topicRec.length > 0" class="section home-block">
 					<view class="section-head">
 						<text class="section-title" :style="sectionFontStyle">专题推荐</text>
 						<text class="section-more" @click="goTopics">更多</text>
@@ -294,8 +294,8 @@
 	const sectionFontStyle = ref(fontStyle(18))
 	let layoutRetryTimer: number = 0
 
-	function syncLayoutStyles() {
-		refreshTypeScale()
+	function syncLayoutStyles(refresh: boolean = true) {
+		if (refresh) refreshTypeScale()
 		columns.value = gridColumnCount()
 		let w = getWindowWidth()
 		// 冷启动偶发 windowWidth=0，避免 Banner 算出异常高度后撑成竖图
@@ -337,11 +337,10 @@
 		}
 	}
 
-	function syncTypeStyles() {
-		syncLayoutStyles()
-	}
-
 	const loading = ref(true)
+	// 首屏仍展示轮播、原创和精选，首帧完成后再挂载下方栏目。
+	const belowFoldReady = ref(false)
+	let sectionTimer = 0
 	const errorText = ref('')
 	const banners = ref<HomeBanner[]>([] as HomeBanner[])
 	const originals = ref<VideoCard[]>([] as VideoCard[])
@@ -350,14 +349,18 @@
 	const topicRec = ref<TopicLite[]>([] as TopicLite[])
 	// 与官网首屏横滑量接近，少挂封面减轻解密排队
 	const HOME_ROW_SIZE = 8
-	const HOME_KEY = 'hg_public_home_v1'
+	const HOME_KEY = 'hg_public_home_v2'
+	const EXTRA_KEY = 'hg_public_home_extra_v2'
 	type HomeSnapshot = {
 		at: number
 		banners: HomeBanner[]
 		featured: VideoCard[]
+		originals: VideoCard[]
+	}
+	type HomeExtra = {
+		at: number
 		latest: VideoCard[]
 		topics: TopicLite[]
-		originals: VideoCard[]
 		hot: VideoCard[]
 	}
 	let generation = 0
@@ -365,23 +368,41 @@
 	let snapshotTimer = 0
 
 	// 公共内容与账号历史分开，过期快照不展示。
+	let disposed = false
 	function restoreHome() {
-		try {
-			const raw = uni.getStorageSync(HOME_KEY) as string | null
-			if (raw == null || raw.length < 2) return
-			const saved = JSON.parse<HomeSnapshot>(raw)
-			if (saved == null || !(saved.at > Date.now() - 6 * 3600000 && saved.at <= Date.now())) return
-			if (!Array.isArray(saved.banners) || !Array.isArray(saved.featured) || !Array.isArray(saved.latest) || !Array.isArray(saved.topics) || !Array.isArray(saved.originals) || !Array.isArray(saved.hot)) return
-			banners.value = saved.banners
-			featured.value = saved.featured
-			latest.value = saved.latest
-			topicRec.value = saved.topics
-			originals.value = saved.originals
-			hotList.value = saved.hot
-			loading.value = false
-			errorText.value = ''
-			pumpPaces()
-		} catch (_) { }
+		uni.getStorage({
+			key: HOME_KEY,
+			success: (res) => {
+				if (disposed || homeFetchedAt > 0 || generation > 1) return
+				try {
+					const saved = JSON.parse<HomeSnapshot>(res.data as string)
+					if (saved == null || !(saved.at > Date.now() - 21600000 && saved.at <= Date.now())) return
+					if (!Array.isArray(saved.banners) || !Array.isArray(saved.featured) || !Array.isArray(saved.originals)) return
+					banners.value = saved.banners
+					featured.value = saved.featured
+					originals.value = saved.originals
+					loading.value = false
+					errorText.value = ''
+					pumpPaces()
+					const stamp = saved.at
+					// 第二批单独读取，只接受与首屏同一版的数据。
+					uni.getStorage({
+						key: EXTRA_KEY,
+						success: (extra) => {
+							if (disposed || homeFetchedAt > 0 || generation > 1) return
+							try {
+								const rest = JSON.parse<HomeExtra>(extra.data as string)
+								if (rest == null || rest.at != stamp || !Array.isArray(rest.latest) || !Array.isArray(rest.hot) || !Array.isArray(rest.topics)) return
+								latest.value = rest.latest
+								topicRec.value = rest.topics
+								hotList.value = rest.hot
+								pumpPaces()
+							} catch (_) { }
+						}
+					})
+				} catch (_) { }
+			}
+		})
 	}
 
 	function saveHomeSoon() {
@@ -391,9 +412,14 @@
 			try {
 				const saved: HomeSnapshot = {
 					at: homeFetchedAt, banners: banners.value.slice(0, 8), featured: featured.value.slice(0, 8),
-					latest: latest.value.slice(0, 8), topics: topicRec.value.slice(0, 8),
-					originals: originals.value.slice(0, 8), hot: hotList.value.slice(0, 8)
+					originals: originals.value.slice(0, 8)
 				}
+				const more: HomeExtra = {
+					at: homeFetchedAt, latest: latest.value.slice(0, 8),
+					topics: topicRec.value.slice(0, 8), hot: hotList.value.slice(0, 8)
+				}
+				const extra = JSON.stringify(more)
+				if (extra != null && extra.length < 120000) uni.setStorage({ key: EXTRA_KEY, data: extra })
 				const raw = JSON.stringify(saved)
 				if (raw != null && raw.length < 180000) uni.setStorage({ key: HOME_KEY, data: raw })
 			} catch (_) { }
@@ -697,6 +723,13 @@
 		reload()
 	})
 
+	onReady(() => {
+		sectionTimer = setTimeout(() => {
+			sectionTimer = 0
+			if (!disposed) belowFoldReady.value = true
+		}, 120)
+	})
+
 	function stopRefreshSpin(): void {
 		if (refreshSpinTimer != 0) {
 			clearTimeout(refreshSpinTimer)
@@ -729,7 +762,8 @@
 	}
 
 	onShow(() => {
-		syncTypeStyles()
+		// 冷启动时窗口宽度可能还不准，首次显示也要重算字号和布局
+		syncLayoutStyles()
 		refreshRecent()
 		try {
 			syncLiquidTabIndex('/pages/home/home')
@@ -737,6 +771,8 @@
 	})
 
 	onUnload(() => {
+		disposed = true
+		if (sectionTimer != 0) clearTimeout(sectionTimer)
 		generation++
 		if (paceTimer != 0) clearTimeout(paceTimer)
 		paceTimer = 0

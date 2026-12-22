@@ -10,6 +10,9 @@ export type SwipeItem = {
 	episodeCount: number
 	ep: number
 	playUrl: string
+	expiresAt: number
+	freshUrl: string
+	freshUntil: number
 	playLoading: boolean
 	requestId: number
 	playError: string
@@ -59,7 +62,7 @@ export function cardToItem(c: VideoCard): SwipeItem {
 		score: c.score,
 		episodeCount: c.episodeCount,
 		ep: 1,
-		playUrl: '',
+		playUrl: '', expiresAt: 0, freshUrl: '', freshUntil: 0,
 		playLoading: false,
 		requestId: 0,
 		playError: '',
@@ -76,7 +79,7 @@ export function episodeToItem(detailId: string, title: string, cover: string, sc
 		score: score,
 		episodeCount: total,
 		ep: ep.epNum,
-		playUrl: '',
+		playUrl: '', expiresAt: 0, freshUrl: '', freshUntil: 0,
 		playLoading: false,
 		requestId: 0,
 		playError: ep.locked ? '本集未解锁' : '',

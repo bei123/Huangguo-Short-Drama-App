@@ -16,12 +16,13 @@
 </template>
 
 <script setup lang="uts">
-	import { loadDecryptedCover, peekCachedCover, invalidateCoverFile } from '../../common/crypto/image.uts'
+	import { loadDecryptedCover, peekCachedCover, invalidateCoverFile, posterPreview } from '../../common/crypto/image.uts'
 	import { afterFrame, clearTimer } from '../../common/ui/motion.uts'
 
 	const props = defineProps({
 		src: { type: String, default: '' },
 		priority: { type: Number, default: 1 },
+		previewWidth: { type: Number, default: 0 },
 		width: { type: Number, default: 110 },
 		height: { type: Number, default: 150 },
 		radius: { type: Number, default: 8 },
@@ -32,6 +33,7 @@
 
 	const localSrc = ref('')
 	const imgShown = ref(false)
+	let originalPath = ''
 	let requestToken = 0
 	let retryCount = 0
 	let decodeRetry = 0
@@ -104,32 +106,28 @@
 	async function loadCover(raw: string, isRetry: boolean) {
 		cancelCoverTimers()
 		const token = ++requestToken
+		const hit = peekCachedCover(raw)
 		if (!isRetry) {
 			retryCount = 0
 			decodeRetry = 0
-			const hit = peekCachedCover(raw)
-			if (hit.length > 0) {
-				// 命中则直接出图；相同路径不重复赋值，减少 image 重载
-				skipFade = true
-				imgShown.value = true
-				if (localSrc.value != hit) {
-					localSrc.value = hit
-				}
-				return
+			skipFade = hit.length > 0
+			if (hit.length == 0 || originalPath != hit) {
+				imgShown.value = false
+				localSrc.value = ''
 			}
-			// 无缓存才清；重试时保留旧图，避免闪占位
-			skipFade = false
-			imgShown.value = false
-			localSrc.value = ''
+			originalPath = ''
 		}
-		if (raw.length == 0) {
-			return
-		}
+		if (raw.length == 0) return
 		try {
-			const path = await loadDecryptedCover(raw, (): boolean => token == requestToken, props.priority)
-			if (token != requestToken) {
-				return
-			}
+			const active = (): boolean => token == requestToken
+			const source = hit.length > 0 ? hit : await loadDecryptedCover(raw, active, props.priority)
+			if (!active() || source.length == 0) return
+			originalPath = source
+			const previewWidth = props.previewWidth > 0 ? props.previewWidth : props.width
+			const usePreview = !props.fit && !isRetry && (props.previewWidth > 0 || props.priority <= 1)
+			const path = usePreview ? await posterPreview(source, previewWidth, active) : source
+			if (!active()) return
+			if (skipFade) imgShown.value = true
 			if (localSrc.value != path) {
 				// 安卓 image 的 @load 不稳定，先藏起来会一直停在透明
 				// #ifdef APP-ANDROID
@@ -176,6 +174,11 @@
 		console.log('[hg-cover] image decode error')
 		const token = requestToken
 		const raw = props.src
+		if (originalPath.length > 0 && bad != originalPath) {
+			localSrc.value = originalPath
+			imgShown.value = true
+			return
+		}
 		invalidateCoverFile(bad)
 		imgShown.value = false
 		localSrc.value = ''

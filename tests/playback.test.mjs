@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm'
 
 function load(path, names, env = {}) {
   let source = readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+  if (path === 'common/crypto/image.uts') source = source.replace(/\/\/ #ifndef APP-ANDROID\s[\s\S]*?\/\/ #endif/g, '')
   if (path.endsWith('.uvue')) source = source.split('<script setup lang="uts">')[1].split('</script>')[0]
   source = source.replace(/^\s*import\s+\{[^}]*\}\s+from\s+'[^']+'/gm, '').replace(/^export /gm, '')
   const code = stripTypeScriptTypes(source)
@@ -20,6 +21,7 @@ const noop = () => {}
 function runtime() {
   const storage = new Map()
   const uni = {
+    getAppBaseInfo: () => ({ appVersionCode: '1102' }),
     getStorageSync: key => storage.get(key) ?? '',
     setStorageSync: (key, value) => storage.set(key, value),
     removeStorageSync: key => storage.delete(key),
@@ -270,4 +272,332 @@ test('推荐分页晚于切换连看模式时，不能覆盖剧集列表', async
   assert.equal(p.items.value[0].id, 'series')
   assert.equal(p.loadingMore.value, false)
   hooks.unload()
+})
+
+test('播放地址提前续签，正常播放不换源，过期错误使用备用地址', async () => {
+  const { env, pending, hooks } = runtime()
+  const p = load('pages/swipe/swipe.uvue', 'items,renewCurrent,onPlayError,playCurrent,videoInitialTime', env)
+  p.items.value = [{ ...feed.cardToItem({ id: '7' }), requestId: 9, playUrl: 'old', expiresAt: Date.now() + 5000 }]
+  p.playCurrent.value = 24
+  const job = p.renewCurrent()
+  await p.renewCurrent()
+  assert.equal(pending.length, 1)
+  pending[0].resolve({ url: 'fresh', expiresAt: Date.now() + 120000 })
+  await job
+  assert.equal(p.items.value[0].playUrl, 'old')
+  p.onPlayError(0, {})
+  assert.equal(p.items.value[0].playUrl, 'fresh')
+  assert.equal(p.videoInitialTime.value, 24)
+  hooks.unload()
+})
+
+test('网络降级与卡顿暂停预取，稳定播放后恢复，隐藏页解绑', () => {
+  const { env, hooks } = runtime()
+  let now = 1000, change, removed
+  env.uni.onNetworkStatusChange = fn => { change = fn; return 7 }
+  env.uni.offNetworkStatusChange = id => { removed = id }
+  env.uni.getNetworkType = noop
+  const p = load('pages/swipe/swipe.uvue', 'items,updateNetworkBudget,preloadNext,onWaiting,onTimeUpdate',
+    { ...env, Date: { now: () => now }, setInterval: () => 1, clearInterval: noop })
+  p.items.value = [{ ...feed.cardToItem({ id: '7' }), requestId: 2, playUrl: 'x' }]
+  p.updateNetworkBudget()
+  change({ isConnected: true, networkType: '2g' })
+  assert.equal(p.preloadNext.value, false)
+  change({ isConnected: true, networkType: 'wifi' })
+  assert.equal(p.preloadNext.value, true)
+  p.onWaiting(0, {})
+  assert.equal(p.preloadNext.value, false)
+  for (let i = 1; i <= 6; i++) {
+    now += 1000
+    p.onTimeUpdate(0, { detail: { currentTime: i, duration: 100 } })
+  }
+  assert.equal(p.preloadNext.value, true)
+  hooks.hide()
+  assert.equal(removed, 7)
+  hooks.unload()
+})
+
+test('首页缓存首屏先到，不同版本的第二批数据不得混入', () => {
+  const { env, hooks } = runtime()
+  const requests = []
+  env.uni.getStorage = options => requests.push(options)
+  const p = load('pages/home/home.uvue', 'featured,latest', {
+    ...env, gridColumnCount: () => 3, onResize: noop, onPullDownRefresh: noop, onReady: noop
+  })
+  const at = Date.now()
+  requests[0].success({ data: JSON.stringify({ at, banners: [], featured: [1], originals: [] }) })
+  assert.equal(p.featured.value[0], 1)
+  requests[1].success({ data: JSON.stringify({ at: at - 1, latest: [2], topics: [], hot: [] }) })
+  assert.equal(p.latest.value.length, 0)
+  hooks.unload()
+})
+
+test('封面索引拒绝目录穿越，命中后不扫描目录，缩略图请求合并', async () => {
+  const { env } = runtime()
+  let compressed = 0
+  env.uni.env = { USER_DATA_PATH: '/app' }
+  env.uni.getStorage = opt => opt.success({ data: 'hg_a12.jpg,../hg_abc.jpg,broken' })
+  env.uni.compressImage = opt => {
+    compressed++
+    assert.equal(opt.compressedWidth, 396)
+    opt.success({ tempFilePath: '/temp/card.jpg' })
+  }
+  const p = load('common/crypto/image.uts', 'restoreIndex,diskIndex,posterPreview', { ...env, setTimeout: noop })
+  await p.restoreIndex()
+  assert.equal(p.diskIndex.size, 1)
+  assert.equal(p.diskIndex.get('a12'), '/app/hg_covers/hg_a12.jpg')
+  const preview = () => p.posterPreview('/app/hg_covers/hg_a12.jpg', 120, () => true)
+  assert.deepEqual(await Promise.all([preview(), preview()]), ['/temp/card.jpg', '/temp/card.jpg'])
+  assert.equal(compressed, 1)
+})
+
+function swipeClock() {
+  const { env, hooks, pending } = runtime()
+  const calls = []
+  const timers = new Map()
+  let now = 100
+  let serial = 0
+  env.Date = { now: () => now }
+  env.afterMs = (ms, fn) => { timers.set(++serial, fn); return serial }
+  env.clearTimer = id => timers.delete(id)
+  env.uni.createVideoContext = id => ({ play: () => calls.push(id), pause: noop, seek: noop })
+  const p = load('pages/swipe/swipe.uvue',
+    'items,current,onSwiperChange,onTimeUpdate,shouldMountVideo,starting,onWaiting,retryPlay,togglePause', env)
+  p.items.value = Array.from({ length: 9 }, (_, i) => ({
+    ...feed.cardToItem({ id: String(i) }), requestId: 100 + i, playUrl: 'stream' + i
+  }))
+  const slide = i => p.onSwiperChange({ detail: { current: i } })
+  const progress = t => {
+    now += 1600
+    p.onTimeUpdate(p.current.value, { detail: { currentTime: t, duration: 30 } })
+  }
+  const tick = () => {
+    const [id, fn] = timers.entries().next().value
+    timers.delete(id)
+    fn()
+  }
+  return { p, slide, progress, calls, timers, tick, hooks, pending }
+}
+
+test('快速切换取消旧补播，仅稳定播放后挂载下一条，切换复用预载标识', () => {
+  const { p, slide, progress, calls, timers, tick, hooks } = swipeClock()
+  slide(1)
+  const stale = [...timers.values()][0]
+  slide(2)
+  stale()
+  assert.deepEqual(calls, [])
+  assert.equal(p.shouldMountVideo(3), false)
+  assert.equal(p.shouldMountVideo(2), false)
+  tick()
+  assert.equal(p.shouldMountVideo(2), true)
+  tick()
+  assert.deepEqual(calls, ['swipeVideo102'])
+  progress(0)
+  assert.equal(p.starting.value, true)
+  progress(1)
+  assert.equal(timers.size, 0)
+  assert.equal(p.shouldMountVideo(3), false)
+  progress(3)
+  assert.equal(p.shouldMountVideo(3), true)
+  slide(3)
+  assert.equal(p.shouldMountVideo(3), true)
+  assert.equal(p.shouldMountVideo(4), false)
+  tick()
+  assert.equal(calls.at(-1), 'swipeVideo103')
+  hooks.hide()
+  assert.equal(timers.size, 0)
+})
+
+test('起播无进度时有限补播，超时可重试，用户暂停取消补播', async () => {
+  const { p, slide, calls, timers, tick, hooks, pending } = swipeClock()
+  slide(1)
+  tick()
+  tick()
+  tick()
+  assert.equal(calls.length, 2)
+  assert.equal(p.items.value[1].playError, '播放超时')
+  assert.equal(timers.size, 0)
+  p.retryPlay(1)
+  pending[0].resolve({ url: 'fresh' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(p.items.value[1].playUrl, 'fresh')
+  assert.equal(p.starting.value, true)
+  p.togglePause(1)
+  assert.equal(timers.size, 0)
+  hooks.hide()
+})
+
+test('推荐页只渲染相邻三项，首帧后移除封面，隐藏后释放邻集并保留当前进度', () => {
+  const { env, hooks } = runtime()
+  const p = load('pages/swipe/swipe.uvue',
+    'items,current,shouldRenderSlide,shouldShowCover,onTimeUpdate,playCurrent,videoInitialTime,pageVisible,resumeCurrentIfNeeded', env)
+  p.items.value = Array.from({ length: 8 }, (_, i) => ({
+    ...feed.cardToItem({ id: String(i) }), requestId: 10 + i, playUrl: 'url' + i
+  }))
+  p.current.value = 3
+  const rendered = () => p.items.value.filter((_, i) => p.shouldRenderSlide(i)).map(x => x.id)
+  assert.deepEqual(rendered(), ['2', '3', '4'])
+  assert.equal(p.shouldShowCover(3), true)
+  p.onTimeUpdate(3, { detail: { currentTime: 17, duration: 90 } })
+  assert.equal(p.shouldShowCover(3), false)
+  hooks.hide()
+  assert.deepEqual(rendered(), [])
+  assert.deepEqual(p.items.value.filter(x => x.playUrl).map(x => x.id), ['3'])
+  p.pageVisible.value = true
+  p.resumeCurrentIfNeeded()
+  assert.equal(p.videoInitialTime.value, 17)
+  assert.equal(p.current.value, 3)
+  assert.equal(p.shouldShowCover(3), true)
+  hooks.unload()
+})
+
+test('刷剧封面使用 540px WebP 预览，队列内失效请求不再解码', async () => {
+  const { env } = runtime()
+  const sizes = []
+  env.uni.compressImage = opt => {
+    sizes.push(opt.compressedWidth)
+    opt.success({ tempFilePath: '/temp/a.jpg' })
+  }
+  const p = load('common/crypto/image.uts', 'posterPreview', env)
+  assert.equal(await p.posterPreview('/a.webp', 180, () => true), '/temp/a.jpg')
+  assert.equal(await p.posterPreview('/b.webp', 180, () => false), '/b.webp')
+  assert.deepEqual(sizes, [540])
+})
+
+test('推荐页不向已卸载的视频写入静音或自动播放，预载、过期和隐藏事件不抢播', () => {
+  const source = readFileSync(new URL('../pages/swipe/swipe.uvue', import.meta.url), 'utf8')
+  const video = source.match(/<video\s[\s\S]*?<\/video>/)[0]
+  assert.match(video, /@loadedmetadata="onVideoReady/)
+  assert.doesNotMatch(video, /(?:muted|autoplay)\s*=/)
+  const { env, hooks } = runtime()
+  const calls = []
+  env.uni.createVideoContext = id => ({
+    play: () => calls.push('play ' + id),
+    pause: () => calls.push('pause ' + id), seek: noop
+  })
+  const p = load('pages/swipe/swipe.uvue', 'items,current,onVideoReady,onPlay,paused', env)
+  p.items.value = [1, 2].map(id => ({
+    ...feed.cardToItem({ id: String(id) }), playUrl: 'stream', requestId: id
+  }))
+  const event = id => ({ currentTarget: { id: 'swipeVideo' + id } })
+  p.onVideoReady(1, event(2))
+  p.onVideoReady(0, event(599))
+  assert.deepEqual(calls, [])
+  p.onPlay(1, event(2))
+  p.onVideoReady(0, event(1))
+  assert.deepEqual(calls, ['pause swipeVideo2', 'play swipeVideo1'])
+  p.current.value = 1
+  p.onVideoReady(0, event(1))
+  p.paused.value = true
+  p.onVideoReady(1, event(2))
+  assert.equal(calls.length, 2)
+  hooks.hide()
+  calls.length = 0
+  p.onVideoReady(1, event(2))
+  assert.deepEqual(calls, [])
+})
+
+test('续签替换播放器而不改写旧节点地址，隐藏后不再挂载', async () => {
+  const { env, hooks, pending } = runtime()
+  const p = load('pages/swipe/swipe.uvue', 'items,ensurePlay,mountedPlayers', env)
+  p.items.value = [feed.cardToItem({ id: '7' })]
+  const first = p.ensurePlay(0)
+  assert.equal(p.mountedPlayers(0).length, 0)
+  pending[0].resolve({ url: 'old', expiresAt: Date.now() + 10000 })
+  await first
+  const old = p.mountedPlayers(0)[0]
+  p.items.value[0].freshUrl = 'new'
+  p.items.value[0].freshUntil = Date.now() + 120000
+  await p.ensurePlay(0)
+  const next = p.mountedPlayers(0)[0]
+  assert.equal(old.url, 'old')
+  assert.equal(next.url, 'new')
+  assert.notEqual(next.id, old.id)
+  hooks.hide()
+  assert.equal(p.mountedPlayers(0).length, 0)
+  hooks.unload()
+})
+
+test('滑走后只短暂保留一个正在初始化的旧实例，倒计时结束释放', () => {
+  const { env, hooks } = runtime()
+  const jobs = new Map()
+  let serial = 0
+  const timers = load('common/playback/controls.uts', 'PlaybackTimers', {
+    setTimeout(fn, ms) { jobs.set(++serial, { fn, ms }); return serial },
+    clearTimeout(id) { jobs.delete(id) }
+  })
+  let now = 100
+  const p = load('pages/swipe/swipe.uvue', 'items,onSwiperChange,mountedPlayers', { ...env, ...timers, Date: { now: () => now } })
+  p.items.value = Array.from({ length: 8 }, (_, i) => ({
+    ...feed.cardToItem({ id: String(i) }), requestId: 30 + i, playUrl: 'stream' + i
+  }))
+  const slide = current => p.onSwiperChange({ detail: { current } })
+  slide(1)
+  now += 2000
+  slide(2)
+  assert.equal(p.mountedPlayers(1).length, 1)
+  now += 2000
+  slide(3)
+  assert.equal(p.mountedPlayers(1).length, 0)
+  assert.equal(p.mountedPlayers(2).length, 1)
+  const release = [...jobs.values()].filter(job => job.ms === 450)
+  assert.equal(release.length, 1)
+  release[0].fn()
+  assert.equal(p.mountedPlayers(2).length, 0)
+  assert.equal(p.mountedPlayers(3).length, 1)
+  hooks.unload()
+})
+
+test('快刷停留时点击立即起播，切后台取消尚未执行的挂载', () => {
+  const { env, hooks } = runtime()
+  const tasks = new Map()
+  let id = 0
+  const p = load('pages/swipe/swipe.uvue', 'items,onSwiperChange,mountedPlayers,togglePause,starting', {
+    ...env, Date: { now: () => 1000 },
+    afterMs: (ms, fn) => { tasks.set(++id, { ms, fn }); return id },
+    clearTimer: key => tasks.delete(key)
+  })
+  p.items.value = Array.from({ length: 9 }, (_, i) => ({
+    ...feed.cardToItem({ id: String(i) }), requestId: 70 + i, playUrl: 'stream' + i
+  }))
+  const slide = current => p.onSwiperChange({ detail: { current } })
+  slide(1)
+  slide(2)
+  assert.equal(p.mountedPlayers(2).length, 0)
+  p.togglePause(2)
+  assert.equal(p.mountedPlayers(2).length, 1)
+  assert.equal(p.starting.value, true)
+  slide(3)
+  assert.equal(p.mountedPlayers(3).length, 0)
+  hooks.hide()
+  assert.equal(tasks.size, 0)
+  assert.equal(p.mountedPlayers(3).length, 0)
+  hooks.unload()
+})
+
+test('封面无效时清理临时文件并切换图源，不重复同步解密', async () => {
+  const { env } = runtime()
+  const requests = [], removed = []
+  let fallback = 0
+  env.uni.env = { USER_DATA_PATH: '/app' }
+  env.uni.getFileSystemManager = () => ({
+    accessSync: noop, copyFileSync: noop, unlinkSync: path => removed.push(path),
+    readFileSync: () => { fallback++; return '' }
+  })
+  env.uni.downloadFile = o => {
+    requests.push(o.url)
+    o.success({ statusCode: 200, tempFilePath: '/tmp/' + requests.length })
+  }
+  env.uni.request = o => { fallback++; o.fail({ errMsg: 'unexpected' }) }
+  const p = load('common/crypto/image.uts', 'tryCoverUrls', {
+    ...env, HG_REFERER: '', getCoverCdnBase: () => 'https://bad.example',
+    decryptCoverFileAsync: async () => {
+      if (requests.length === 1) throw new Error('java.lang.IllegalStateException: decrypt not image')
+      return '/app/hg_covers/ok.jpg'
+    }
+  })
+  assert.equal(await p.tryCoverUrls('https://good.example/a.jpg', 'a'), '/app/hg_covers/ok.jpg')
+  assert.deepEqual(requests, ['https://bad.example/a.jpg', 'https://good.example/a.jpg'])
+  assert.equal(fallback, 0)
+  assert.equal(removed.length, 4)
 })
