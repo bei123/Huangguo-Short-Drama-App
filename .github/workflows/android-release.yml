@@ -49,7 +49,7 @@ jobs:
           node-version: 24
 
       - name: Playback regression tests
-        run: node --test tests/playback.test.mjs
+        run: node --test tests/playback.test.mjs tests/security.test.mjs
 
   pack:
     needs: playback

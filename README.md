@@ -51,7 +51,7 @@ Android 上的黄果短剧客户端。浏览、搜索、刷剧、播放，登录
 
 液态玻璃 Tab、edge-to-edge 等原生能力需打 **自定义基座** 后生效。
 
-播放逻辑回归：`node --test tests/playback.test.mjs`
+播放与安全回归：`node --test tests/playback.test.mjs tests/security.test.mjs`
 
 当前版本见 `manifest.json`（`1.1.3` / `1103`）。
 
