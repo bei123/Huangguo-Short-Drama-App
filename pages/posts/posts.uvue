@@ -16,6 +16,12 @@
 					<text class="state-text">加载中…</text>
 				</view>
 			</list-item>
+			<list-item v-else-if="errorText.length > 0 && items.length == 0" class="list-head">
+				<view class="state-box" @click="reload">
+					<text class="state-text">{{errorText}}</text>
+					<text class="state-action">点击重试</text>
+				</view>
+			</list-item>
 			<list-item v-else-if="items.length == 0" class="list-head">
 				<hg-empty mark="讯" title="暂无图文"></hg-empty>
 			</list-item>
@@ -30,6 +36,8 @@
 			</list-item>
 			<list-item class="list-foot">
 				<text v-if="loadingMore" class="footer">加载更多…</text>
+				<text v-else-if="moreError" class="footer" @click="loadMore">加载失败，点击重试</text>
+				<text v-else-if="page >= pages && items.length > 0" class="footer">已经到底了</text>
 			</list-item>
 		</list-view>
 	</view>
@@ -45,8 +53,12 @@
 	const items = ref<PostCard[]>([] as PostCard[])
 	const loading = ref(true)
 	const loadingMore = ref(false)
+	const moreError = ref(false)
+	const errorText = ref('')
 	const page = ref(1)
 	const pages = ref(1)
+	let listVersion = 0
+	let disposed = false
 
 	function formatHot(n: number): string {
 		if (n >= 10000) {
@@ -55,45 +67,71 @@
 		return '' + n
 	}
 
-	async function loadPage(p: number): Promise<PostCard[]> {
+	async function loadPage(p: number, version: number): Promise<PostCard[]> {
 		const res = activeRoute.value.length > 0
 			? await fetchPostsByCategory(activeRoute.value, p)
 			: await fetchPosts(p)
-		page.value = res.page
-		pages.value = res.pages
+		if (!disposed && version == listVersion) {
+			page.value = res.page
+			pages.value = res.pages
+		}
 		return res.items
 	}
 
 	async function reload() {
+		const version = ++listVersion
 		loading.value = true
-		items.value = [] as PostCard[]
+		errorText.value = ''
+		moreError.value = false
 		try {
-			items.value = await loadPage(1)
+			const next = await loadPage(1, version)
+			if (disposed || version != listVersion) {
+				return
+			}
+			items.value = next
 		} catch (_) {
+			if (disposed || version != listVersion) {
+				return
+			}
+			errorText.value = '内容加载异常，请稍后重试'
 		} finally {
-			loading.value = false
+			if (!disposed && version == listVersion) {
+				loading.value = false
+			}
 		}
 	}
 
 	async function loadMore() {
-		if (page.value >= pages.value || loadingMore.value) {
+		if (page.value >= pages.value || loadingMore.value || loading.value) {
 			return
 		}
+		const version = listVersion
 		loadingMore.value = true
+		moreError.value = false
 		try {
-			const next = await loadPage(page.value + 1)
+			const next = await loadPage(page.value + 1, version)
+			if (disposed || version != listVersion) {
+				return
+			}
 			const merged = items.value.slice(0)
 			for (let i = 0; i < next.length; i++) {
 				merged.push(next[i])
 			}
 			items.value = merged
-		} catch (_) { } finally {
-			loadingMore.value = false
+		} catch (_) {
+			if (!disposed && version == listVersion) {
+				moreError.value = true
+			}
+		} finally {
+			if (!disposed && version == listVersion) {
+				loadingMore.value = false
+			}
 		}
 	}
 
 	function switchCat(route: string) {
 		activeRoute.value = route
+		items.value = [] as PostCard[]
 		reload()
 	}
 
@@ -102,10 +140,18 @@
 	}
 
 	onLoad(() => {
+		disposed = false
 		fetchPostCategories().then((list) => {
-			cats.value = list
+			if (!disposed) {
+				cats.value = list
+			}
 		}).catch((_) => { })
 		reload()
+	})
+
+	onUnload(() => {
+		disposed = true
+		listVersion++
 	})
 </script>
 
@@ -122,6 +168,7 @@
 	.list-foot { padding-bottom: 24px; }
 	.state-box { padding-top: 60px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.card {
 		flex-direction: row; background-color: var(--hg-surface); border-radius: 12px;
 		padding: 12px; margin-bottom: 10px;

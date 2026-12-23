@@ -65,7 +65,8 @@
 			"permissions": [
 				"<uses-permission android:name=\"android.permission.VIBRATE\"/>",
 				"<uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\"/>"
-			]
+			],
+			"allowBackup": false
 		}
 	},
 	"app-ios": {

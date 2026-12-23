@@ -30,7 +30,7 @@ let coverCdnBase = ''
 
 export function setCoverCdnBase(url: string): void {
 	const next = normalizeBaseUrl(url.trim())
-	if (next.indexOf('http://') == 0 || next.indexOf('https://') == 0) {
+	if (next.indexOf('https://') == 0 || next.indexOf('http://') == 0) {
 		coverCdnBase = next
 	}
 }
@@ -61,8 +61,11 @@ export function getHgBaseUrl(): string {
 	}
 	const cached = uni.getStorageSync(HG_API_BASE_KEY) as string | null
 	if (cached != null && cached.length > 0) {
-		memoryBase = normalizeBaseUrl(cached as string)
-		return memoryBase
+		const next = normalizeBaseUrl(cached as string)
+		if (next.indexOf('https://') == 0) {
+			memoryBase = next
+			return memoryBase
+		}
 	}
 	memoryBase = HG_DEFAULT_BASE
 	return memoryBase
@@ -73,7 +76,7 @@ export const HG_BASE_URL = HG_DEFAULT_BASE
 
 export function setHgBaseUrl(url: string): boolean {
 	const next = normalizeBaseUrl(url)
-	if (next.length == 0) {
+	if (next.indexOf('https://') != 0) {
 		return false
 	}
 	const prev = getHgBaseUrl()
@@ -90,8 +93,11 @@ export function resolveCoverUrl(raw: string): string {
 	if (s.length == 0) {
 		return ''
 	}
-	if (s.indexOf('http://') == 0 || s.indexOf('https://') == 0) {
+	if (s.indexOf('https://') == 0 || s.indexOf('http://') == 0) {
 		return s
+	}
+	if (s.indexOf('://') >= 0) {
+		return ''
 	}
 	const cdn = getCoverCdnBase()
 	if (s.indexOf('/') == 0) {

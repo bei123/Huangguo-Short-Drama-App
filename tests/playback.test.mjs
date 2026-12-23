@@ -6,14 +6,56 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { runInNewContext } from 'node:vm'
 
+function matchDefine(expr, defs) {
+  return expr.split('||').map(item => item.trim()).some(name => defs.has(name))
+}
+
+function applyConditional(source, platform) {
+  const defs = platform === 'android'
+    ? new Set(['APP', 'APP-PLUS', 'APP-ANDROID'])
+    : new Set(['H5', 'WEB'])
+  const stack = [true]
+  const out = []
+  for (const line of source.split(/\r?\n/)) {
+    const ifdef = line.match(/^\s*\/\/\s*#ifdef\s+(.+?)\s*$/)
+    const ifndef = line.match(/^\s*\/\/\s*#ifndef\s+(.+?)\s*$/)
+    if (ifdef) {
+      stack.push(stack[stack.length - 1] && matchDefine(ifdef[1], defs))
+      continue
+    }
+    if (ifndef) {
+      stack.push(stack[stack.length - 1] && !matchDefine(ifndef[1], defs))
+      continue
+    }
+    if (/^\s*\/\/\s*#endif\s*$/.test(line)) {
+      if (stack.length > 1) stack.pop()
+      continue
+    }
+    if (stack[stack.length - 1]) out.push(line)
+  }
+  return out.join('\n')
+}
+
 function load(path, names, env = {}) {
   let source = readFileSync(new URL('../' + path, import.meta.url), 'utf8')
   if (path === 'common/crypto/image.uts' || path === 'common/crypto/cover-load.uts') {
     source = source.replace(/\/\/ #ifndef APP-ANDROID(?: \|\| APP-IOS)?\s[\s\S]*?\/\/ #endif/g, '')
   }
   if (path.endsWith('.uvue')) source = source.split('<script setup lang="uts">')[1].split('</script>')[0]
+  if (path === 'common/auth/session.uts' || path === 'common/auth/secure-store.uts') {
+    source = applyConditional(source, 'android')
+  }
   source = source.replace(/^\s*import\s+\{[^}]*\}\s+from\s+'[^']+'/gm, '').replace(/^export /gm, '')
   const code = stripTypeScriptTypes(source)
+  if (env.setSecureValue && env.setSecurePair == null) {
+    env = {
+      ...env,
+      setSecurePair: (key1, value1, key2, value2) => {
+        env.setSecureValue(key1, value1)
+        env.setSecureValue(key2, value2)
+      }
+    }
+  }
   // 抽出模块要和页面共用同一套 uni / Date，否则补播和卡顿计时会对不上。
   if (path === 'pages/swipe/swipe.uvue') {
     const player = load('common/playback/swipe-player.uts', 'SwipePlayState,cloneSwipeItem,swipePlayerId', {
@@ -213,9 +255,11 @@ test('取消更新监听后不再通知，版本号按数字比较', () => {
 
 test('解析播放地址与秒级时间戳', () => {
   const { parsePlayback } = load('common/api/parse.uts', 'parsePlayback')
-  const info = parsePlayback({ getJSON: () => ({ getString: () => ' stream ' }), getNumber: () => 123 })
-  assert.equal(info.url, 'stream')
+  const info = parsePlayback({ getJSON: () => ({ getString: () => ' https://cdn.example/v.m3u8 ' }), getNumber: () => 123 })
+  assert.equal(info.url, 'https://cdn.example/v.m3u8')
   assert.equal(info.expiresAt, 123000)
+  const bad = parsePlayback({ getJSON: () => ({ getString: () => 'javascript:alert(1)' }), getNumber: () => 1 })
+  assert.equal(bad.url, '')
 })
 
 test('连续滑动 300 次，逆序处理返回值后只保留当前窗口', async () => {

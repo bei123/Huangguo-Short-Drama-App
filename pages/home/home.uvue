@@ -41,7 +41,7 @@
 						:style="bannerItemStyle"
 						@click="openVideo(b.videoId)"
 					>
-						<hg-cover :src="i < bannerPace ? b.image : ''" :priority="i == 0 ? 4 : 2" :width="bannerW" :height="bannerH" :radius="14"></hg-cover>
+						<hg-cover :src="i < bannerPace ? b.image : ''" :priority="i == 0 ? 4 : 2" :width="bannerW" :height="bannerH" :radius="10"></hg-cover>
 						<view v-if="b.title.length > 0" class="banner-mask">
 							<text class="banner-title" max-lines="1">{{b.title}}</text>
 						</view>
@@ -196,6 +196,10 @@
 	import { fetchMyHistory, peekMyHistoryCache } from '../../common/api/interact.uts'
 	import { HistoryItem } from '../../common/models/extra.uts'
 	import { isLoggedIn, getSessionRevision } from '../../common/auth/session.uts'
+	// #ifdef APP-ANDROID
+	import { markHomeInteractive } from '../../common/app/startup-scheduler.uts'
+	// #endif
+	import { sameCardList } from '../../common/ui/list-state.uts'
 
 	refreshLayout()
 	const winW = ref(getWindowWidth())
@@ -623,14 +627,21 @@
 			if (request != generation) return
 			homeFetchedAt = Date.now()
 			// 先用接口 featured 占位；下方用官网 SSR 精选覆盖
-			featured.value = data.featured
-			latest.value = data.latest
+			if (!sameCardList(featured.value, data.featured)) {
+				featured.value = data.featured
+			}
+			if (!sameCardList(latest.value, data.latest)) {
+				latest.value = data.latest
+			}
 			topicRec.value = data.topicRec
 			const filled = fillBannerTitlesLocal(data.banners, data.featured, data.latest, data.cateRec)
 			banners.value = filled
 			fillBannerTitlesRemote(filled, request)
 			saveHomeSoon()
 			loading.value = false
+			// #ifdef APP-ANDROID
+			markHomeInteractive()
+			// #endif
 			// 数据落地后再锁一次 Banner 尺寸，避免冷启动首帧竖撑
 			syncLayoutStyles()
 			// 精选+热播共用一次首页 HTML；原创并行
@@ -638,10 +649,16 @@
 				if (request != generation) return
 				saveHomeSoon()
 				if (rows.featured.length > 0) {
-					featured.value = takeCards(rows.featured, HOME_ROW_SIZE)
+					const nextFeatured = takeCards(rows.featured, HOME_ROW_SIZE)
+					if (!sameCardList(featured.value, nextFeatured)) {
+						featured.value = nextFeatured
+					}
 				}
 				if (rows.hot.length > 0) {
-					hotList.value = takeCards(rows.hot, HOME_ROW_SIZE)
+					const nextHot = takeCards(rows.hot, HOME_ROW_SIZE)
+					if (!sameCardList(hotList.value, nextHot)) {
+						hotList.value = nextHot
+					}
 					pumpPaces()
 				} else {
 					fetchRanks('hot').then((ranks) => {
@@ -662,13 +679,19 @@
 			fetchOriginalVideos(1).then((res) => {
 				if (request != generation) return
 				saveHomeSoon()
-				originals.value = takeCards(res.items, HOME_ROW_SIZE)
+				const nextOriginals = takeCards(res.items, HOME_ROW_SIZE)
+				if (!sameCardList(originals.value, nextOriginals)) {
+					originals.value = nextOriginals
+				}
 			}).catch((_e: any) => {
 			})
 		} catch (_) {
 			if (request != generation) return
 			if (!soft && loading.value) errorText.value = '首页加载失败'
 			loading.value = false
+			// #ifdef APP-ANDROID
+			markHomeInteractive()
+			// #endif
 		}
 	}
 
@@ -682,7 +705,12 @@
 	onReady(() => {
 		sectionTimer = setTimeout(() => {
 			sectionTimer = 0
-			if (!disposed) belowFoldReady.value = true
+			if (!disposed) {
+				belowFoldReady.value = true
+				// #ifdef APP-ANDROID
+				markHomeInteractive()
+				// #endif
+			}
 		}, 120)
 	})
 
@@ -969,7 +997,7 @@
 		margin-right: 12px;
 		position: relative;
 		overflow: hidden;
-		border-radius: 14px;
+		border-radius: 10px;
 		flex-shrink: 0;
 	}
 
@@ -1060,7 +1088,7 @@
 	.resume-name { font-size: 15px; font-weight: bold; color: var(--hg-text); text-overflow: ellipsis; }
 	.resume-ep { margin-top: 5px; color: var(--hg-gold); font-size: 12px; }
 	.rank { flex-direction: row; align-items: center; padding: 6px 0; }
-	.rank-num { width: 30px; font-size: 19px; font-weight: bold; color: var(--hg-text-3); }
+	.rank-num { width: 28px; font-size: 19px; font-weight: bold; color: var(--hg-text-3); text-align: center; }
 	.rank-top { color: var(--hg-gold); }
 	.rank-score { margin-left: 8px; font-size: 14px; color: var(--hg-gold); font-weight: bold; }
 	.rank-meta { margin-top: 6px; font-size: 12px; color: var(--hg-text-3); }

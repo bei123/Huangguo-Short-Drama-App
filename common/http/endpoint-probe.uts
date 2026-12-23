@@ -148,8 +148,11 @@ function domainToBase(raw: string): string {
 	if (s.length == 0) {
 		return ''
 	}
-	if (s.indexOf('http://') == 0 || s.indexOf('https://') == 0) {
+	if (s.indexOf('https://') == 0) {
 		return normalizeBaseUrl(s)
+	}
+	if (s.indexOf('http://') == 0 || s.indexOf('://') >= 0) {
+		return ''
 	}
 	// 去掉误带的路径
 	const slash = s.indexOf('/')

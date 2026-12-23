@@ -42,20 +42,21 @@
 							:show-play-btn="false"
 							:show-fullscreen-btn="false"
 							:show-progress="false"
-							:show-loading="true"
+							:show-loading="showBufferHint"
 							:enable-progress-gesture="false"
 							:object-fit="playerObjectFit"
 							@play="onVideoPlay"
 							@pause="onVideoPause"
 							@ended="onVideoEnded"
 							@error="onPlayError"
+							@waiting="onVideoWaiting"
 							@timeupdate="onTimeUpdate"
 							@loadedmetadata="onVideoMeta"
 							@fullscreenchange="onNativeFullscreenChange"
 						></video>
-						<view v-else class="player-placeholder" :style="playerStyle">
+						<view v-if="!pageVisible || playUrl.length == 0 || !firstFrameReady" class="player-placeholder" :class="playUrl.length > 0 ? 'player-placeholder-cover' : ''" :style="playerStyle">
 							<hg-cover :src="detail!.cover" :width="fsCoverW" :height="activePlayerH" :radius="0"></hg-cover>
-							<text class="player-tip">{{playTip}}</text>
+							<text v-if="playUrl.length == 0 || showBufferHint" class="player-tip">{{playTip.length > 0 ? playTip : '即将开播…'}}</text>
 						</view>
 						<!-- 透明手势层：短触暂停/播放，长按 2× -->
 						<view
@@ -262,7 +263,8 @@
 		fetchRelated
 	} from '../../common/api/interact.uts'
 	import { VideoDetail, VideoCard, PlaybackInfo } from '../../common/models/video.uts'
-	import { isLoggedIn, getUser, requireLogin } from '../../common/auth/session.uts'
+	import { isLoggedIn, getUser, requireLogin, getSessionRevision } from '../../common/auth/session.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 	import { fetchMe } from '../../common/api/account.uts'
 	import { refreshTypeScale, fontStyle } from '../../common/ui/type-scale.uts'
 	import { getWindowWidth, getWindowHeight, getSafeTop, getSafeBottom, refreshLayout } from '../../common/ui/layout.uts'
@@ -272,7 +274,7 @@
 
 	refreshLayout()
 	/** 进度条 / 标题条 / Tab 条；scroll-view 在 App 上需明确像素高才能滚 */
-	const PROG_STRIP_H = 44
+	const PROG_STRIP_H = 56
 	/** 评分面板展开高度（margin + 内边距 + 星级 + 操作） */
 	const RATE_PANEL_H = 154
 	/** 标题条基础高：padding12 + 标题24 + act(10+68) + tabs(4+44) */
@@ -423,7 +425,13 @@
 	const playUrl = ref('')
 	const playTip = ref('点击选集开始播放')
 	const playLoading = ref(false)
+	const firstFrameReady = ref(false)
+	const showBufferHint = ref(false)
+	let bufferHintTimer: number = 0
 	const videoPlaying = ref(false)
+	let likeBusy = false
+	let collectBusy = false
+	let rateBusy = false
 	/** 切集 / 离页时递增，强制重建原生 video */
 	const playerKey = ref(0)
 	const playerId = computed((): string => 'detailPlayer' + playerKey.value.toString())
@@ -691,7 +699,35 @@
 				playDuration.value = e.detail.duration
 			}
 			persistProgress(false)
+			if (playCurrent.value > 0) {
+				firstFrameReady.value = true
+				clearBufferHint()
+			}
 		} catch (_) { }
+	}
+
+	function clearBufferHint() {
+		if (bufferHintTimer != 0) {
+			clearTimeout(bufferHintTimer)
+			bufferHintTimer = 0
+		}
+		showBufferHint.value = false
+	}
+
+	function onVideoWaiting(e: UniEvent) {
+		if (!acceptsPlayerEvent(e) || seeking.value) {
+			return
+		}
+		if (bufferHintTimer != 0) {
+			return
+		}
+		bufferHintTimer = setTimeout(() => {
+			bufferHintTimer = 0
+			if (!firstFrameReady.value || !videoPlaying.value) {
+				showBufferHint.value = true
+				playTip.value = '缓冲中…'
+			}
+		}, 450) as number
 	}
 
 	function onVideoEnded(e: UniEvent) {
@@ -1034,6 +1070,8 @@
 		if (playUrl.value.length > 0) {
 			playUrl.value = ''
 		}
+		firstFrameReady.value = false
+		clearBufferHint()
 		videoPlaying.value = false
 		controlsVisible.value = true
 		playerKey.value = playerKey.value + 1
@@ -1047,22 +1085,32 @@
 	}
 
 	async function toggleLike() {
-		if (!requireLogin()) { return }
+		if (!requireLogin() || likeBusy) { return }
+		likeBusy = true
+		const ownerRev = getSessionRevision()
 		try {
 			liked.value = await likeVideo(videoId.value, currentEp.value, !liked.value)
+			if (ownerRev != getSessionRevision()) { return }
 			try { await fetchMe() } catch (_) { }
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			likeBusy = false
 		}
 	}
 
 	async function toggleCollect() {
-		if (!requireLogin()) { return }
+		if (!requireLogin() || collectBusy) { return }
+		collectBusy = true
+		const ownerRev = getSessionRevision()
 		try {
 			collected.value = await collectVideo(videoId.value, currentEp.value, !collected.value)
+			if (ownerRev != getSessionRevision()) { return }
 			try { await fetchMe() } catch (_) { }
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			collectBusy = false
 		}
 	}
 
@@ -1121,13 +1169,19 @@
 			uni.showToast({ title: '请选择1～5星', icon: 'none' })
 			return
 		}
+		if (rateBusy) {
+			return
+		}
+		rateBusy = true
 		try {
 			const my = await rateVideo(videoId.value, score)
 			myScore.value = my > 0 ? my : score
 			closeRatePanel()
 			uni.showToast({ title: '已评 ' + myScore.value + ' 星', icon: 'none' })
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			rateBusy = false
 		}
 	}
 
@@ -1233,15 +1287,17 @@
 				destroyPlayer()
 				currentEp.value = nextEp
 				userPaused.value = false
-				if (bodyTab.value == 2) {
-					commentReloadTick.value = commentReloadTick.value + 1
-				}
+				firstFrameReady.value = false
 			},
 			onReady: (nextEp: number, info: PlaybackInfo) => {
 				prepareResumeTime(nextEp)
 				playUrl.value = info.url
 				playTip.value = ''
+				firstFrameReady.value = false
 				inferOrientFromStream(info.url)
+				if (bodyTab.value == 2) {
+					commentReloadTick.value = commentReloadTick.value + 1
+				}
 			},
 			onFail: () => {
 				playTip.value = '播放失败'
@@ -1358,6 +1414,7 @@
 			} else {
 				resumeInitialTime.value = playCurrent.value
 			}
+			firstFrameReady.value = false
 			playerKey.value++
 		}
 	})
@@ -1378,6 +1435,7 @@
 		} catch (_) { }
 		videoPlaying.value = false
 		controlsVisible.value = true
+		clearBufferHint()
 	})
 
 	onUnload(() => {
@@ -1596,6 +1654,14 @@
 		width: 100%; background-color: #000000;
 		align-items: center; justify-content: center; overflow: hidden;
 		position: relative;
+	}
+	.player-placeholder-cover {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 6;
 	}
 	.player-tip {
 		position: absolute; color: #ffffff; font-size: 13px;

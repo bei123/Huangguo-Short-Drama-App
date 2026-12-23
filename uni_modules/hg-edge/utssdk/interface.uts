@@ -60,5 +60,8 @@ export type GetSecureValue = (key: string) => string
 /** 写入系统加密存储；空串表示删除 */
 export type SetSecureValue = (key: string, value: string) => void
 
+/** 同一事务写入两项加密存储，避免会话 Token 与用户信息只写成功一半 */
+export type SetSecurePair = (key1: string, value1: string, key2: string, value2: string) => void
+
 /** 删除系统加密存储中的键 */
 export type RemoveSecureValue = (key: string) => void

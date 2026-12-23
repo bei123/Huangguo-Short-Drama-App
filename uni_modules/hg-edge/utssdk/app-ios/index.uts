@@ -1,4 +1,4 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, RemoveSecureValue } from '../interface.uts';
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, SetSecurePair, RemoveSecureValue } from '../interface.uts';
 import { DxCrypto } from 'DxCrypto';
 import { FontMetrics } from 'FontMetrics';
 import { SystemUA } from 'SystemUA';
@@ -377,6 +377,8 @@ export const getSecureValue: GetSecureValue = function (_key: string): string {
     return '';
 };
 export const setSecureValue: SetSecureValue = function (_key: string, _value: string): void {
+};
+export const setSecurePair: SetSecurePair = function (_key1: string, _value1: string, _key2: string, _value2: string): void {
 };
 export const removeSecureValue: RemoveSecureValue = function (_key: string): void {
 };

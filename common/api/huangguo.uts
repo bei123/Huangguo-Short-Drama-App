@@ -110,9 +110,35 @@ export async function fetchVideoDetail(id: string): Promise<VideoDetail> {
 	return parseDetail(data!)
 }
 
+const playbackInflight = new Map<string, Promise<PlaybackInfo>>()
+
 export async function fetchPlayback(videoId: string, ep: number, active: () => boolean = (): boolean => true): Promise<PlaybackInfo> {
+	const key = videoId + ':' + ep.toString()
+	const pending = playbackInflight.get(key)
+	if (pending != null) {
+		const shared = await pending!
+		if (!active()) {
+			throw new Error('playback superseded')
+		}
+		return shared
+	}
+	// 合并请求时不能绑定首个调用方的 active，否则切集会误伤仍有效的等待方。
+	const job = fetchPlaybackOnce(videoId, ep)
+	playbackInflight.set(key, job)
+	try {
+		const info = await job
+		if (!active()) {
+			throw new Error('playback superseded')
+		}
+		return info
+	} finally {
+		playbackInflight.delete(key)
+	}
+}
+
+async function fetchPlaybackOnce(videoId: string, ep: number): Promise<PlaybackInfo> {
 	const path = '/api/videos/' + encodeURIComponent(videoId) + '/episodes/' + ep + '/playback'
-	const res = await playbackPost(path, '{}', active)
+	const res = await playbackPost(path, '{}')
 	const data = res.getJSON('data')
 	if (data == null) {
 		throw new Error('playback empty')

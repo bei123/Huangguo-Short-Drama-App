@@ -36,6 +36,7 @@
 <script setup lang="uts">
 	import { fetchRanks, peekRanks } from '../../common/api/huangguo.uts'
 	import { RankItem } from '../../common/models/video.uts'
+	import { loadFailText } from '../../common/http/error-message.uts'
 
 	const type = ref('hot')
 	const loading = ref(true)
@@ -99,7 +100,7 @@
 		try {
 			items.value = await fetchRanks(type.value)
 		} catch (e) {
-			errorText.value = '' + e
+			errorText.value = loadFailText(e)
 		} finally {
 			loading.value = false
 		}

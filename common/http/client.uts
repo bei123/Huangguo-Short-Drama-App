@@ -1,6 +1,6 @@
 import { edgeRequest } from '@/uni_modules/hg-edge'
 import { getHgBaseUrl, HG_REFERER } from './config.uts'
-import { clearSession, getToken } from '../auth/session.uts'
+import { clearSession, getToken, getSessionRevision } from '../auth/session.uts'
 
 export class ApiError extends Error {
 	status: number
@@ -55,7 +55,28 @@ function throwFromEdgeError(e: any, token: string): void {
 	throw (e as Error)
 }
 
+const inflightGets = new Map<string, Promise<UTSJSONObject>>()
+
+function getFlightKey(scope: string, path: string, token: string): string {
+	return scope + '|' + path + '|' + token + '|' + getSessionRevision().toString()
+}
+
 export async function publicGet(path: string): Promise<UTSJSONObject> {
+	const key = getFlightKey('public-plain', path, '')
+	const pending = inflightGets.get(key)
+	if (pending != null) {
+		return await pending!
+	}
+	const job = publicGetOnce(path)
+	inflightGets.set(key, job)
+	try {
+		return await job
+	} finally {
+		inflightGets.delete(key)
+	}
+}
+
+async function publicGetOnce(path: string): Promise<UTSJSONObject> {
 	const url = getHgBaseUrl() + path
 	try {
 		const plain = await plainGet(url)
@@ -106,6 +127,20 @@ export async function userPost(path: string, bodyJson: string): Promise<UTSJSONO
 	return await edgeCall('user', 'POST', path, bodyJson)
 }
 
+/** 本地会话已失效后，用登出前捕获的令牌完成远程注销，接口路径和报文保持不变。 */
+export async function userPostWithToken(path: string, bodyJson: string, token: string): Promise<UTSJSONObject> {
+	if (token.length == 0) {
+		throw new ApiError(401, '未登录')
+	}
+	let raw = ''
+	try {
+		raw = await edgeRequest('user', 'POST', path, bodyJson, token)
+	} catch (e) {
+		throwFromEdgeError(e, token)
+	}
+	return parseBiz(raw, token)
+}
+
 export async function userDelete(path: string): Promise<UTSJSONObject> {
 	return await edgeCall('user', 'DELETE', path, '')
 }
@@ -123,6 +158,25 @@ async function edgeCall(scope: string, method: string, path: string, bodyJson: s
 			throw new ApiError(401, '未登录')
 		}
 	}
+	const methodUp = method.toUpperCase()
+	if (methodUp == 'GET') {
+		const key = getFlightKey(scope, path, token)
+		const pending = inflightGets.get(key)
+		if (pending != null) {
+			return await pending!
+		}
+		const job = edgeCallOnce(scope, methodUp, path, bodyJson, token)
+		inflightGets.set(key, job)
+		try {
+			return await job
+		} finally {
+			inflightGets.delete(key)
+		}
+	}
+	return await edgeCallOnce(scope, methodUp, path, bodyJson, token)
+}
+
+async function edgeCallOnce(scope: string, method: string, path: string, bodyJson: string, token: string): Promise<UTSJSONObject> {
 	let raw = ''
 	try {
 		raw = await edgeRequest(scope, method, path, bodyJson, token)

@@ -30,7 +30,8 @@
 			</list-item>
 			<list-item class="list-foot">
 			<text v-if="loadingMore" class="footer-tip">加载更多…</text>
-			<text v-else-if="!hasMore && items.length > 0" class="footer-tip">没有更多了</text>
+			<text v-else-if="moreError" class="footer-tip" @click="loadMore">加载失败，点击重试</text>
+			<text v-else-if="!hasMore && items.length > 0" class="footer-tip">已经到底了</text>
 		</list-item>
 	</list-view>
 </template>
@@ -48,7 +49,10 @@
 	const route = ref('')
 	const loading = ref(true)
 	const loadingMore = ref(false)
+	const moreError = ref(false)
 	const errorText = ref('')
+	let listVersion = 0
+	let disposed = false
 	const items = ref<VideoCard[]>([] as VideoCard[])
 	const page = ref(1)
 	const pages = ref(1)
@@ -87,67 +91,62 @@
 		return lastPageCount.value >= 20
 	})
 
-	async function fetchPage(p: number): Promise<VideoCard[]> {
+	function commitPage(version: number, nextPage: number, nextPages: number, count: number): void {
+		if (disposed || version != listVersion) {
+			return
+		}
+		page.value = nextPage
+		pages.value = nextPages > 0 ? nextPages : pages.value
+		lastPageCount.value = count
+	}
+
+	async function fetchPage(p: number, version: number): Promise<VideoCard[]> {
 		if (mode.value == 'category') {
 			const res = await fetchCategoryVideos(route.value, p, 20)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'sort') {
 			const res = await fetchVideosBySort(route.value.length > 0 ? route.value : 'new', p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'original') {
 			const res = await fetchOriginalVideos(p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'recommend') {
 			const res = await fetchRecommendPage(p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'long') {
 			const res = await fetchLongVideos(p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'tag') {
 			const res = await fetchVideosByTag(route.value, p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		if (mode.value == 'all') {
 			const res = await fetchAllVideos(p)
-			page.value = res.page
-			pages.value = res.pages > 0 ? res.pages : pages.value
-			lastPageCount.value = res.items.length
+			commitPage(version, res.page, res.pages, res.items.length)
 			return res.items
 		}
 		const res = await fetchLatest(p)
-		page.value = res.page
-		pages.value = res.pages > 0 ? res.pages : pages.value
-		lastPageCount.value = res.items.length
+		commitPage(version, res.page, res.pages, res.items.length)
 		return res.items
 	}
 
 	async function reload() {
+		const version = ++listVersion
 		const soft = items.value.length > 0
 		loading.value = true
 		errorText.value = ''
+		moreError.value = false
 		// 软刷新保留旧列表，避免整表卸载 + 封面闪占位
 		if (!soft) {
 			items.value = [] as VideoCard[]
@@ -156,14 +155,23 @@
 		pages.value = 1
 		lastPageCount.value = 0
 		try {
-			items.value = await fetchPage(1)
+			const next = await fetchPage(1, version)
+			if (disposed || version != listVersion) {
+				return
+			}
+			items.value = next
 		} catch (e) {
+			if (disposed || version != listVersion) {
+				return
+			}
 			errorText.value = '加载失败，点击重试'
 			if (!soft) {
 				items.value = [] as VideoCard[]
 			}
 		} finally {
-			loading.value = false
+			if (!disposed && version == listVersion) {
+				loading.value = false
+			}
 		}
 	}
 
@@ -171,10 +179,15 @@
 		if (!hasMore.value || loadingMore.value || loading.value) {
 			return
 		}
+		const version = listVersion
 		loadingMore.value = true
+		moreError.value = false
 		try {
 			const nextPage = page.value + 1
-			const nextItems = await fetchPage(nextPage)
+			const nextItems = await fetchPage(nextPage, version)
+			if (disposed || version != listVersion) {
+				return
+			}
 			if (nextItems.length == 0) {
 				pages.value = page.value
 				lastPageCount.value = 0
@@ -182,16 +195,31 @@
 			}
 			const merged = items.value.slice(0)
 			for (let i = 0; i < nextItems.length; i++) {
-				merged.push(nextItems[i])
+				let found = false
+				for (let j = 0; j < merged.length; j++) {
+					if (merged[j].id == nextItems[i].id) {
+						found = true
+						break
+					}
+				}
+				if (!found) {
+					merged.push(nextItems[i])
+				}
 			}
 			items.value = merged
 		} catch (_) {
+			if (!disposed && version == listVersion) {
+				moreError.value = true
+			}
 		} finally {
-			loadingMore.value = false
+			if (!disposed && version == listVersion) {
+				loadingMore.value = false
+			}
 		}
 	}
 
 	onLoad((options) => {
+		disposed = false
 		syncListLayout()
 		mode.value = options['mode'] ?? 'latest'
 		route.value = options['route'] ?? ''
@@ -204,6 +232,11 @@
 
 	onShow(() => {
 		syncListLayout()
+	})
+
+	onUnload(() => {
+		disposed = true
+		listVersion++
 	})
 </script>
 

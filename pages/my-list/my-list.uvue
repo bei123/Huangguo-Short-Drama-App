@@ -13,6 +13,7 @@
 				</view>
 				<view v-else-if="errorText.length > 0 && rows.length == 0" class="state-box" @click="reload">
 					<text class="state-text">{{errorText}}</text>
+					<text class="state-action">点击重试</text>
 				</view>
 				<hg-empty v-else-if="rows.length == 0" mark="空" :title="emptyHint"></hg-empty>
 				</list-item>
@@ -31,7 +32,8 @@
 					</list-item>
 				<list-item class="list-foot">
 					<text v-if="loadingMore" class="footer">加载更多…</text>
-					<text v-else-if="!hasMore && rows.length > 0" class="footer">没有更多了</text>
+					<text v-else-if="moreError" class="footer" @click="loadMore">加载失败，点击重试</text>
+					<text v-else-if="!hasMore && rows.length > 0" class="footer">已经到底了</text>
 			</list-item>
 		</list-view>
 	</view>
@@ -66,6 +68,7 @@
 	const histTab = ref('all')
 	const loading = ref(true)
 	const loadingMore = ref(false)
+	const moreError = ref(false)
 	const errorText = ref('')
 	const rows = ref<RowItem[]>([] as RowItem[])
 	const videoHistory = ref<HistoryItem[]>([] as HistoryItem[])
@@ -281,6 +284,7 @@
 	async function reload() {
 		loading.value = true
 		errorText.value = ''
+		moreError.value = false
 		rows.value = [] as RowItem[]
 		try {
 			// 探测已完成时几乎瞬时；未完成则等最快线路，避免打到慢镜像
@@ -311,6 +315,7 @@
 			return
 		}
 		loadingMore.value = true
+		moreError.value = false
 		try {
 			if (type.value == 'history') {
 				await loadMoreHistory()
@@ -323,6 +328,7 @@
 				rows.value = merged
 			}
 		} catch (_) {
+			moreError.value = true
 		} finally {
 			loadingMore.value = false
 		}
@@ -381,6 +387,7 @@
 		color: var(--hg-text-3); font-size: 14px; text-align: center;
 		padding-left: 24px; padding-right: 24px;
 	}
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
 	.row {
 		flex-direction: row; align-items: center;
 		margin-bottom: 10px; padding: 10px;

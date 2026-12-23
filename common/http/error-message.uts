@@ -1,0 +1,115 @@
+/** 面向用户的错误分类，禁止把底层异常原文直接展示 */
+
+function rawText(e: any | null): string {
+	if (e == null) {
+		return ''
+	}
+	try {
+		const err = e as Error
+		if (err != null && err.message != null && err.message.length > 0) {
+			return err.message
+		}
+	} catch (_) { }
+	return '' + e
+}
+
+function lowerOf(text: string): string {
+	return text.toLowerCase()
+}
+
+function looksTechnical(text: string): boolean {
+	if (text.length == 0) {
+		return true
+	}
+	const t = lowerOf(text)
+	if (text.length > 36) {
+		return true
+	}
+	if (t.indexOf('http ') >= 0 || t.indexOf('exception') >= 0 || t.indexOf('error:') == 0) {
+		return true
+	}
+	if (t.indexOf('token') >= 0 || t.indexOf('{') >= 0 || t.indexOf('stack') >= 0) {
+		return true
+	}
+	if (t.indexOf('network') >= 0 || t.indexOf('fail') >= 0 || t.indexOf('timeout') >= 0) {
+		return true
+	}
+	if (t.indexOf('playback') >= 0 || t.indexOf('decrypt') >= 0 || t.indexOf('json') >= 0) {
+		return true
+	}
+	if (t.indexOf('empty') >= 0 || t.indexOf('invalid') >= 0 || t.indexOf('mismatch') >= 0) {
+		return true
+	}
+	return false
+}
+
+function hasCjk(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		const c = text.charCodeAt(i)
+		if (c >= 0x4E00 && c <= 0x9FFF) {
+			return true
+		}
+	}
+	return false
+}
+
+function canShowRaw(text: string): boolean {
+	return text.length > 0 && !looksTechnical(text) && hasCjk(text)
+}
+
+export function isNetworkError(e: any | null): boolean {
+	const t = lowerOf(rawText(e))
+	return t.indexOf('network') >= 0 || t.indexOf('offline') >= 0 || t.indexOf('无法连接') >= 0 ||
+		t.indexOf('连不上') >= 0 || t.indexOf('err_') >= 0 || t.indexOf('unreachable') >= 0
+}
+
+export function isTimeoutError(e: any | null): boolean {
+	const t = lowerOf(rawText(e))
+	return t.indexOf('timeout') >= 0 || t.indexOf('超时') >= 0 || t.indexOf('timed out') >= 0
+}
+
+export function isAuthExpiredError(e: any | null): boolean {
+	const t = lowerOf(rawText(e))
+	return t.indexOf('401') >= 0 || t.indexOf('未登录') >= 0 || t.indexOf('登录已失效') >= 0 ||
+		t.indexOf('登录状态已失效') >= 0 || t.indexOf('unauthorized') >= 0 || t.indexOf('invalid token') >= 0
+}
+
+/**
+ * kind:
+ * - load: 列表/页面加载
+ * - play: 播放
+ * - login: 登录注册，允许短业务文案
+ * - action: 点赞评论等操作
+ */
+export function userErrorMessage(e: any | null, kind: string = 'action'): string {
+	if (isAuthExpiredError(e)) {
+		return '登录状态已失效，请重新登录'
+	}
+	if (isNetworkError(e)) {
+		return '网络连接异常，请检查网络'
+	}
+	if (isTimeoutError(e)) {
+		return '请求超时，请稍后重试'
+	}
+	if (kind == 'play') {
+		return '视频加载失败，请重试'
+	}
+	const text = rawText(e).trim()
+	if (kind == 'login' && canShowRaw(text)) {
+		return text
+	}
+	if (kind == 'load') {
+		if (!canShowRaw(text)) {
+			return '内容加载异常，请稍后重试'
+		}
+		return text
+	}
+	if (kind == 'action' && canShowRaw(text)) {
+		return text
+	}
+	return '操作失败，请稍后重试'
+}
+
+export function loadFailText(e: any | null): string {
+	return userErrorMessage(e, 'load')
+}

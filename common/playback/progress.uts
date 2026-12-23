@@ -16,6 +16,9 @@ export function progressOwner(): string {
 const MIN_SAVE_SEC = 5
 const NEAR_END_RATIO = 0.92
 
+let lastKey = ''
+let lastSec = -1
+
 function keyOf(owner: string, videoId: string, ep: number): string {
 	return STORAGE_PREFIX + owner + '_' + videoId + '_' + Math.floor(ep)
 }
@@ -43,8 +46,13 @@ export function clearPlayProgress(owner: string, videoId: string, ep: number): v
 	if (owner.length == 0 || videoId.length == 0 || ep <= 0) {
 		return
 	}
+	const key = keyOf(owner, videoId, ep)
+	if (lastKey == key) {
+		lastKey = ''
+		lastSec = -1
+	}
 	try {
-		uni.removeStorageSync(keyOf(owner, videoId, ep))
+		uni.removeStorageSync(key)
 	} catch (_) { }
 }
 
@@ -60,7 +68,14 @@ export function savePlayProgress(owner: string, videoId: string, ep: number, sec
 		clearPlayProgress(owner, videoId, ep)
 		return
 	}
+	const key = keyOf(owner, videoId, ep)
+	const floored = Math.floor(sec)
+	if (lastKey == key && lastSec == floored) {
+		return
+	}
 	try {
-		uni.setStorageSync(keyOf(owner, videoId, ep), Math.floor(sec))
+		uni.setStorageSync(key, floored)
+		lastKey = key
+		lastSec = floored
 	} catch (_) { }
 }

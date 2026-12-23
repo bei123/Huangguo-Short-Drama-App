@@ -14,7 +14,8 @@ import {
 	rememberDiskPath,
 	rememberCover,
 	coverDir,
-	urlKey
+	urlKey,
+	forgetDiskPath
 } from './cover-cache.uts'
 
 type CoverClient = { active: () => boolean, priority: number }
@@ -96,8 +97,16 @@ export function loadDecryptedCover(rawUrl: string, active: () => boolean = (): b
 			const key = urlKey(id)
 			const cachedPath = diskPathOf(key)
 			if (cachedPath.length > 0) {
-				rememberCover(id, cachedPath)
-				return cachedPath
+				let exists = false
+				try {
+					uni.getFileSystemManager().accessSync(cachedPath)
+					exists = true
+				} catch (_) { }
+				if (exists) {
+					rememberCover(id, cachedPath)
+					return cachedPath
+				}
+				forgetDiskPath(key)
 			}
 			acquired = await acquireCoverSlot(clients)
 			if (!acquired || priorityOf(clients) < 0) return ''

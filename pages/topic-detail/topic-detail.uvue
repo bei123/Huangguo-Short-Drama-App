@@ -45,7 +45,10 @@
 				</scroll-view>
 			</list-item>
 		</template>
-		<list-item class="list-foot"></list-item>
+		<list-item class="list-foot">
+			<text v-if="moreError" class="footer-tip" @click="loadMore">加载失败，点击重试</text>
+			<text v-else-if="page >= pages && videos.length > 0" class="footer-tip">已经到底了</text>
+		</list-item>
 	</list-view>
 </template>
 
@@ -58,7 +61,11 @@
 	const slug = ref('')
 	const intro = ref('')
 	const loading = ref(true)
+	const loadingMore = ref(false)
+	const moreError = ref(false)
 	const loadError = ref('')
+	let listVersion = 0
+	let disposed = false
 	const videos = ref<VideoCard[]>([] as VideoCard[])
 	const related = ref<TopicItem[]>([] as TopicItem[])
 	const page = ref(1)
@@ -92,10 +99,15 @@
 	}
 
 	async function reload() {
+		const version = ++listVersion
 		loading.value = true
 		loadError.value = ''
+		moreError.value = false
 		try {
 			const d = await fetchTopicDetail(slug.value, 1)
+			if (disposed || version != listVersion) {
+				return
+			}
 			intro.value = d.topic.intro
 			videos.value = d.videos
 			related.value = d.related
@@ -103,26 +115,54 @@
 			pages.value = d.pages
 			uni.setNavigationBarTitle({ title: d.topic.title })
 		} catch (_) {
+			if (disposed || version != listVersion) {
+				return
+			}
 			loadError.value = '加载失败，点击重试'
 		} finally {
-			loading.value = false
+			if (!disposed && version == listVersion) {
+				loading.value = false
+			}
 		}
 	}
 
 	async function loadMore() {
-		if (page.value >= pages.value) {
+		if (page.value >= pages.value || loading.value || loadingMore.value) {
 			return
 		}
+		const version = listVersion
+		loadingMore.value = true
+		moreError.value = false
 		try {
 			const d = await fetchTopicDetail(slug.value, page.value + 1)
+			if (disposed || version != listVersion) {
+				return
+			}
 			const merged = videos.value.slice(0)
 			for (let i = 0; i < d.videos.length; i++) {
-				merged.push(d.videos[i])
+				let found = false
+				for (let j = 0; j < merged.length; j++) {
+					if (merged[j].id == d.videos[i].id) {
+						found = true
+						break
+					}
+				}
+				if (!found) {
+					merged.push(d.videos[i])
+				}
 			}
 			videos.value = merged
 			page.value = d.page
 			pages.value = d.pages
-		} catch (_) { }
+		} catch (_) {
+			if (!disposed && version == listVersion) {
+				moreError.value = true
+			}
+		} finally {
+			if (!disposed && version == listVersion) {
+				loadingMore.value = false
+			}
+		}
 	}
 
 	function openRelated(s: string, title: string) {
@@ -132,6 +172,7 @@
 	}
 
 	onLoad((options) => {
+		disposed = false
 		slug.value = options['slug'] ?? ''
 		const title = options['title'] ?? '专题'
 		uni.setNavigationBarTitle({ title: title })
@@ -141,6 +182,11 @@
 
 	onShow(() => {
 		syncGrid()
+	})
+
+	onUnload(() => {
+		disposed = true
+		listVersion++
 	})
 </script>
 
@@ -160,4 +206,5 @@
 	.rel-row { height: 120px; flex-direction: row; }
 	.rel-item { width: 140px; margin-right: 10px; align-items: center; }
 	.rel-title { margin-top: 4px; width: 140px; color: var(--hg-text-2); font-size: 12px; text-overflow: ellipsis; text-align: center; }
+	.footer-tip { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 12px; }
 </style>

@@ -44,8 +44,8 @@
 					</view>
 				</view>
 			</list-item>
-			<list-item class="list-foot">
-				<text v-if="loadingMore" class="footer">加载更多…</text>
+			<list-item class="list-foot" @click="retryMore">
+				<text v-if="footerText.length > 0" class="footer">{{footerText}}</text>
 			</list-item>
 		</list-view>
 	</view>
@@ -53,9 +53,11 @@
 
 <script setup lang="uts">
 	import { fetchFeedRecommend, fetchFeedToday, fetchFollowingVideos } from '../../common/api/content.uts'
-	import { VideoCard } from '../../common/models/video.uts'
+	import { VideoCard, PageResult } from '../../common/models/video.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
 	import { gridCardSize, refreshLayout } from '../../common/ui/layout.uts'
+	import { appendUniqueCards, listFooterText } from '../../common/ui/list-state.uts'
+	import { loadFailText } from '../../common/http/error-message.uts'
 
 	refreshLayout()
 	const mode = ref('recommend')
@@ -63,8 +65,14 @@
 	const loading = ref(true)
 	const loadingMore = ref(false)
 	const loadError = ref('')
+	const moreError = ref(false)
 	const page = ref(1)
 	const pages = ref(1)
+	let feedVersion = 0
+	let disposed = false
+	const footerText = computed((): string => {
+		return listFooterText(loadingMore.value, moreError.value, page.value < pages.value, items.value.length)
+	})
 	// 3:4 封面：高/宽 = 4/3
 	const size0 = gridCardSize(16, 8, 4.0 / 3.0)
 	const cardW = ref(size0[0])
@@ -90,53 +98,78 @@
 		cardStyle.value = 'width:' + size[0] + 'px'
 	}
 
-	async function loadPage(p: number): Promise<VideoCard[]> {
-		if (mode.value == 'today') {
-			const res = await fetchFeedToday(p)
-			page.value = res.page
-			pages.value = res.pages
-			return res.items
+	async function loadPage(modeName: string, p: number): Promise<PageResult<VideoCard>> {
+		if (modeName == 'today') {
+			return await fetchFeedToday(p)
 		}
-		if (mode.value == 'following') {
-			const res = await fetchFollowingVideos(p)
-			page.value = res.page
-			pages.value = res.pages
-			return res.items
+		if (modeName == 'following') {
+			return await fetchFollowingVideos(p)
 		}
-		const res = await fetchFeedRecommend(p)
-		page.value = res.page
-		pages.value = res.pages
-		return res.items
+		return await fetchFeedRecommend(p)
 	}
 
 	async function reload() {
+		const version = ++feedVersion
+		const modeName = mode.value
 		loading.value = true
 		loadError.value = ''
-		items.value = [] as VideoCard[]
+		moreError.value = false
+		loadingMore.value = false
+		const keep = items.value.length > 0
 		try {
-			items.value = await loadPage(1)
+			const res = await loadPage(modeName, 1)
+			if (disposed || version != feedVersion) {
+				return
+			}
+			items.value = res.items
+			page.value = res.page
+			pages.value = res.pages
 		} catch (e) {
-			loadError.value = '加载失败，点击重试'
-			uni.showToast({ title: '' + e, icon: 'none' })
+			if (disposed || version != feedVersion) {
+				return
+			}
+			loadError.value = loadFailText(e)
+			if (!keep) {
+				items.value = [] as VideoCard[]
+			}
 		} finally {
-			loading.value = false
+			if (!disposed && version == feedVersion) {
+				loading.value = false
+			}
 		}
 	}
 
 	async function loadMore() {
-		if (page.value >= pages.value || loadingMore.value) {
+		if (loading.value || loadingMore.value || page.value >= pages.value) {
 			return
 		}
+		const version = feedVersion
+		const modeName = mode.value
+		const nextPage = page.value + 1
 		loadingMore.value = true
+		moreError.value = false
 		try {
-			const next = await loadPage(page.value + 1)
-			const merged = items.value.slice(0)
-			for (let i = 0; i < next.length; i++) {
-				merged.push(next[i])
+			const res = await loadPage(modeName, nextPage)
+			if (disposed || version != feedVersion) {
+				return
 			}
-			items.value = merged
-		} catch (_) { } finally {
-			loadingMore.value = false
+			items.value = appendUniqueCards(items.value, res.items)
+			page.value = res.page
+			pages.value = res.pages
+		} catch (_) {
+			if (!disposed && version == feedVersion) {
+				moreError.value = true
+			}
+		} finally {
+			if (!disposed && version == feedVersion) {
+				loadingMore.value = false
+			}
+		}
+	}
+
+	function retryMore() {
+		if (moreError.value) {
+			loadMore()
 		}
 	}
 
@@ -145,17 +178,27 @@
 			uni.navigateTo({ url: '/pages/login/login' })
 			return
 		}
+		if (mode.value == m && items.value.length > 0 && !loading.value) {
+			return
+		}
 		mode.value = m
+		items.value = [] as VideoCard[]
 		reload()
 	}
 
 	onLoad(() => {
+		disposed = false
 		syncGrid()
 		reload()
 	})
 
 	onShow(() => {
 		syncGrid()
+	})
+
+	onUnload(() => {
+		disposed = true
+		feedVersion++
 	})
 </script>
 

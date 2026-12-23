@@ -1,0 +1,45 @@
+import { VideoCard } from '../models/video.uts'
+
+/** 分页追加时按业务 ID 去重，避免乱序或重试造成重复卡片 */
+export function appendUniqueCards(base: VideoCard[], extra: VideoCard[]): VideoCard[] {
+	const merged = base.slice(0)
+	for (let i = 0; i < extra.length; i++) {
+		const item = extra[i]
+		let found = false
+		for (let j = 0; j < merged.length; j++) {
+			if (merged[j].id == item.id) {
+				found = true
+				break
+			}
+		}
+		if (!found) {
+			merged.push(item)
+		}
+	}
+	return merged
+}
+
+export function sameCardList(a: VideoCard[], b: VideoCard[]): boolean {
+	if (a.length != b.length) {
+		return false
+	}
+	for (let i = 0; i < a.length; i++) {
+		if (a[i].id != b[i].id || a[i].cover != b[i].cover || a[i].title != b[i].title) {
+			return false
+		}
+	}
+	return true
+}
+
+export function listFooterText(loadingMore: boolean, moreError: boolean, hasMore: boolean, count: number): string {
+	if (loadingMore) {
+		return '加载更多…'
+	}
+	if (moreError) {
+		return '加载失败，点击重试'
+	}
+	if (!hasMore && count > 0) {
+		return '已经到底了'
+	}
+	return ''
+}

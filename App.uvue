@@ -2,10 +2,15 @@
 	import { installLiquidTabBar, enableAppImmersiveEdge } from './common/ui/liquid-tab.uts'
 	import { refreshLayout } from './common/ui/layout.uts'
 	import { refreshTypeScale } from './common/ui/type-scale.uts'
+	// #ifdef APP-ANDROID
+	import { startAppRuntime, setAppBackground, stopAppRuntime } from './common/app/startup-scheduler.uts'
+	// #endif
+	// #ifndef APP-ANDROID
 	import { selectFastestEndpoint } from './common/http/endpoint-probe.uts'
 	import { refreshCoverHosts } from './common/crypto/image.uts'
 	import { checkAppUpdate } from './common/app/update.uts'
 	import { warmFeedRecommend } from './common/playback/feed-prefetch.uts'
+	// #endif
 	import { initTheme, onThemeChange } from './common/ui/theme.uts'
 	let firstShow = true
 	// #ifdef APP-ANDROID || APP-HARMONY
@@ -21,6 +26,12 @@
 		// 尽早 edge-to-edge，透明导航栏露出手势小白条
 		enableAppImmersiveEdge(false)
 		refreshTypeScale()
+		// #ifdef APP-ANDROID
+		refreshLayout()
+		// 线路探测、封面域名、推荐预取和更新检查改到首页可交互或超时兜底后执行。
+		startAppRuntime()
+		// #endif
+		// #ifndef APP-ANDROID
 		// 启动即探测线路，首页/刷短剧可更早放行
 		selectFastestEndpoint()
 		// 优先留出首页请求和首帧渲染时间，封面首次使用时也会按需检查配置。
@@ -29,6 +40,7 @@
 		setTimeout(() => {
 			checkAppUpdate(false)
 		}, 10000)
+		// #endif
 		// 冷启动 WindowInsets 较晚：装一次底栏，再延迟校正一次即可
 		// #ifdef APP-IOS
 		const delay = 600
@@ -53,6 +65,9 @@
 
 	onAppShow(() => {
 		console.log('[app] show')
+		// #ifdef APP-ANDROID
+		setAppBackground(false)
+		// #endif
 		if (firstShow) {
 			firstShow = false
 			return
@@ -65,6 +80,9 @@
 
 	onAppHide(() => {
 		console.log('[app] hide')
+		// #ifdef APP-ANDROID
+		setAppBackground(true)
+		// #endif
 	})
 
 	// #ifdef APP-ANDROID || APP-HARMONY
@@ -86,6 +104,9 @@
 
 	onExit(() => {
 		console.log('[app] exit')
+		// #ifdef APP-ANDROID
+		stopAppRuntime()
+		// #endif
 	})
 	// #endif
 </script>

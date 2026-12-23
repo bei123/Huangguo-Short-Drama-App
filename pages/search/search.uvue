@@ -91,7 +91,8 @@
 						</list-item>
 				<list-item>
 						<text v-if="loadingMore" class="footer-tip">加载更多…</text>
-						<text v-else-if="!hasMore && items.length > 0" class="footer-tip">没有更多了</text>
+						<text v-else-if="moreError" class="footer-tip" @click="loadMore">加载失败，点击重试</text>
+						<text v-else-if="!hasMore && items.length > 0" class="footer-tip">已经到底了</text>
 				</list-item>
 			</template>
 			<list-item :style="bodyPadStyle"></list-item>
@@ -130,7 +131,9 @@
 	const searched = ref(false)
 	const loading = ref(false)
 	const loadingMore = ref(false)
+	const moreError = ref(false)
 	const errorText = ref('')
+	let disposed = false
 	const page = ref(1)
 	const pages = ref(1)
 	const suggestSeq = ref(0)
@@ -264,19 +267,20 @@
 		searched.value = true
 		loading.value = true
 		errorText.value = ''
+		moreError.value = false
 		page.value = 1
 		// 保留旧结果直到新结果回来，减少闪烁
 		try {
 			const res = await fetchSearch(q, 1)
-			if (version != searchVersion) return
+			if (disposed || version != searchVersion) return
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
 		} catch (_) {
-			if (version != searchVersion) return
+			if (disposed || version != searchVersion) return
 			errorText.value = '搜索失败，请稍后再试'
 		} finally {
-			if (version == searchVersion) loading.value = false
+			if (!disposed && version == searchVersion) loading.value = false
 		}
 	}
 
@@ -286,24 +290,38 @@
 		}
 		const version = searchVersion
 		loadingMore.value = true
+		moreError.value = false
 		try {
 			const next = page.value + 1
 			const res = await fetchSearch(submitted, next)
-			if (version != searchVersion) return
+			if (disposed || version != searchVersion) return
 			const merged = items.value.slice(0)
 			for (let i = 0; i < res.items.length; i++) {
-				merged.push(res.items[i])
+				let found = false
+				for (let j = 0; j < merged.length; j++) {
+					if (merged[j].id == res.items[i].id) {
+						found = true
+						break
+					}
+				}
+				if (!found) {
+					merged.push(res.items[i])
+				}
 			}
 			items.value = merged
 			page.value = res.page
 			pages.value = res.pages
 		} catch (_) {
+			if (!disposed && version == searchVersion) {
+				moreError.value = true
+			}
 		} finally {
-			if (version == searchVersion) loadingMore.value = false
+			if (!disposed && version == searchVersion) loadingMore.value = false
 		}
 	}
 
 	onLoad(() => {
+		disposed = false
 		loadRecent()
 		fetchHotWords().then((list) => {
 			hotWords.value = list
@@ -323,6 +341,7 @@
 	}
 
 	onUnload(() => {
+		disposed = true
 		invalidateSearch()
 	})
 

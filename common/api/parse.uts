@@ -319,6 +319,9 @@ export function parsePlayback(data: UTSJSONObject): PlaybackInfo {
 	if (streams != null) {
 		url = readStr(streams!, 'main', '')
 	}
+	if (url.indexOf('https://') != 0 && url.indexOf('http://') != 0) {
+		url = ''
+	}
 	const ts = readNum(data, 'timestamp', 0)
 	return {
 		url: url,
