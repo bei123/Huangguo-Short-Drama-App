@@ -93,15 +93,6 @@
 							</view>
 							<text class="seek-preview-time">{{seekPreviewTimeText}} / {{formatTime(playDuration)}}</text>
 						</view>
-						<!-- #ifdef APP-IOS -->
-						<view
-							v-if="playUrl.length > 0 && !videoPlaying && !speedBoost && !seeking && !customFullscreen"
-							class="center-play"
-							@click="tapCenterPlay"
-						>
-							<text class="center-play-icon">▶</text>
-						</view>
-						<!-- #endif -->
 						<!-- 全屏进度叠在画面底；无操作自动隐藏 -->
 						<hg-play-progress
 							v-if="customFullscreen && pageVisible && playUrl.length > 0 && (controlsVisible || seeking)"
@@ -1263,16 +1254,6 @@
 		videoPlaying.value = false
 		bumpControls(true)
 		clearControlsHideTimer()
-	}
-
-	function tapCenterPlay() {
-		userPaused.value = false
-		try {
-			const ctx = uni.createVideoContext(playerId.value)
-			ctx.play()
-			videoPlaying.value = true
-		} catch (_) {
-		}
 	}
 
 	async function playEpisode(ep: number, prefetch: Promise<PlaybackInfo | null> | null) {

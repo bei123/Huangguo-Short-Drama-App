@@ -69,13 +69,6 @@
 			"allowBackup": false
 		}
 	},
-	"app-ios": {
-		"distribute": {
-			"modules": {},
-			"icons": {},
-			"splashScreens": {}
-		}
-	},
 	"web": {
 		"darkmode": true,
 		"router": {

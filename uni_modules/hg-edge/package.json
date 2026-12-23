@@ -23,8 +23,7 @@
         "App": {
           "app-android": {
             "minVersion": "21"
-          },
-          "app-ios": "n"
+          }
         }
       }
     }

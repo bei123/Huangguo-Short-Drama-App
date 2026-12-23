@@ -39,7 +39,7 @@ function applyConditional(source, platform) {
 function load(path, names, env = {}) {
   let source = readFileSync(new URL('../' + path, import.meta.url), 'utf8')
   if (path === 'common/crypto/image.uts' || path === 'common/crypto/cover-load.uts') {
-    source = source.replace(/\/\/ #ifndef APP-ANDROID(?: \|\| APP-IOS)?\s[\s\S]*?\/\/ #endif/g, '')
+    source = source.replace(/\/\/ #ifndef APP-ANDROID\s[\s\S]*?\/\/ #endif/g, '')
   }
   if (path.endsWith('.uvue')) source = source.split('<script setup lang="uts">')[1].split('</script>')[0]
   if (path === 'common/auth/session.uts' || path === 'common/auth/secure-store.uts') {

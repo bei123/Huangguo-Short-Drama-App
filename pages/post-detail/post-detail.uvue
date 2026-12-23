@@ -555,17 +555,4 @@
 		border-style: solid;
 		border-color: var(--hg-border);
 	}
-
-	/* #ifdef APP-IOS */
-	.title {
-		font-size: 24px;
-	}
-	.content {
-		font-size: 16px;
-	}
-	.act {
-		min-height: 44px;
-		height: 44px;
-	}
-	/* #endif */
 </style>

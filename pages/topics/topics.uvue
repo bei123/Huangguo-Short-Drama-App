@@ -1,14 +1,9 @@
 <template>
 	<list-view class="page" direction="vertical" :lower-threshold="120" @scrolltolower="loadMore">
 		<list-item v-if="loading && items.length == 0" class="list-head">
-			<!-- #ifdef APP-IOS -->
-			<hg-skeleton kind="list"></hg-skeleton>
-			<!-- #endif -->
-			<!-- #ifndef APP-IOS -->
 			<view class="state-box">
 				<text class="state-text">加载中…</text>
 			</view>
-			<!-- #endif -->
 		</list-item>
 		<list-item v-else-if="errorText.length > 0 && items.length == 0" class="list-head">
 			<view class="state-box" @click="reload">

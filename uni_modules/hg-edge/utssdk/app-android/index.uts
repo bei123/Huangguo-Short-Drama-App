@@ -474,7 +474,7 @@ export const clearEdgeSessions: ClearEdgeSessions = function (): void {
 }
 
 /**
- * 与 iOS bodyPointSize 对齐语义：返回「等效正文 pt」。
+ * 返回「等效正文 pt」。
  * Android 无 Dynamic Type，用 Configuration.fontScale × 17
  * （getAppBaseInfo.fontSizeScaleFactor 仅微信小程序，App 不能用）。
  */

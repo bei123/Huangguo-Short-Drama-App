@@ -174,14 +174,4 @@
 		font-size: 12px;
 		text-overflow: ellipsis;
 	}
-
-	/* #ifdef APP-IOS */
-	.card-badge {
-		padding-left: 8px;
-		padding-right: 8px;
-		padding-top: 3px;
-		padding-bottom: 3px;
-		border-radius: 4px;
-	}
-	/* #endif */
 </style>

@@ -36,7 +36,6 @@ export type ClearEdgeSessions = () => void
 
 /**
  * 系统等效正文字号（约 17 为默认）
- * - iOS：Dynamic Type body.pointSize
  * - Android：Configuration.fontScale × 17
  * - 其它：17
  */

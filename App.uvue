@@ -42,12 +42,7 @@
 		}, 10000)
 		// #endif
 		// 冷启动 WindowInsets 较晚：装一次底栏，再延迟校正一次即可
-		// #ifdef APP-IOS
-		const delay = 600
-		// #endif
-		// #ifndef APP-IOS
 		const delay = 400
-		// #endif
 		const mountTab = () => {
 			// 冷启动后已进入搜索等二级页时，不再补挂底栏。
 			if (getCurrentPages().length > 1) return

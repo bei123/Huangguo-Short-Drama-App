@@ -146,7 +146,7 @@ function handlePreviewFailure(message: string) {
 }
 
 export function posterPreview(path: string, width: number, active: () => boolean): Promise<string> {
-	// #ifdef APP-ANDROID || APP-IOS
+	// #ifdef APP-ANDROID
 	if (width <= 0 || width > 180 || (!path.endsWith('.jpg') && !path.endsWith('.webp'))) return Promise.resolve(path)
 	const pixels = width <= 96 ? 288 : (width <= 132 ? 396 : 540)
 	const key = path + ':' + pixels.toString()
@@ -188,7 +188,7 @@ export function posterPreview(path: string, width: number, active: () => boolean
 	previewTail = job.then(() => { previewJobs.delete(key) })
 	return job
 	// #endif
-	// #ifndef APP-ANDROID || APP-IOS
+	// #ifndef APP-ANDROID
 	return Promise.resolve(path)
 	// #endif
 }

@@ -382,29 +382,9 @@
 	}
 
 	async function doLogout() {
-		// #ifdef APP-IOS
-		// HIG 7.2：破坏性操作需确认，避免误触
-		uni.showModal({
-			title: '退出登录',
-			content: '退出后本地同步的收藏与历史将需重新登录查看。',
-			confirmText: '退出',
-			confirmColor: '#E07070',
-			cancelText: '取消',
-			success: (res) => {
-				if (res.confirm) {
-					logout().then(() => {
-						applyUser(null)
-						uni.showToast({ title: '已退出', icon: 'none' })
-					})
-				}
-			}
-		})
-		// #endif
-		// #ifndef APP-IOS
 		await logout()
 		applyUser(null)
 		uni.showToast({ title: '已退出', icon: 'none' })
-		// #endif
 	}
 
 	onUnload(() => {
@@ -614,25 +594,4 @@
 		color: var(--hg-danger);
 		font-size: 15px;
 	}
-
-	/* #ifdef APP-IOS */
-	.profile-action {
-		font-size: 15px;
-		padding: 10px 16px;
-		min-height: 24px;
-		border-radius: 16px;
-	}
-	.stat {
-		min-height: 44px;
-		justify-content: center;
-	}
-	.menu-item {
-		min-height: 44px;
-		padding: 14px 16px;
-	}
-	.logout {
-		height: 50px;
-		border-radius: 12px;
-	}
-	/* #endif */
 </style>

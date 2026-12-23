@@ -23,9 +23,6 @@
         "App": {
           "app-android": {
             "minVersion": "24"
-          },
-          "app-ios": {
-            "minVersion": "15.0"
           }
         }
       }

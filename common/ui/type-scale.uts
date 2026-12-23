@@ -4,7 +4,6 @@
  * 查询结论：
  * - getAppBaseInfo.fontSizeScaleFactor / fontSizeSetting：仅微信小程序
  * - App：用 hg-edge.bodyPointSize()（已导出，uts-proxy 可识别）
- *   · iOS = UIFont.body.pointSize
  *   · Android = Configuration.fontScale × 17
  * - 再叠加轻度屏宽系数
  */
