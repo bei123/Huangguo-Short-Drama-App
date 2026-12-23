@@ -91,19 +91,25 @@ test('Node 中转拒绝采集请求，健康检查不暴露上游，并按反代
 		const tooLong = await fetch(`${base}/${'a'.repeat(2100)}`, { headers: { 'User-Agent': browserUA } })
 		assert.equal(tooLong.status, 414)
 
-		let last = 200
-		for (let i = 0; i < 31; i++) {
-			const resp = await fetch(`${base}/health`, {
-				headers: { 'User-Agent': browserUA, 'X-Real-IP': '3.3.3.3' }
+		// 名单接口上限 30 次/分钟；采集 UA 会在打上游前被拦下，适合测限流
+		let last = 403
+		for (let i = 0; i < 30; i++) {
+			const resp = await fetch(`${base}/routes`, {
+				headers: { 'User-Agent': 'curl/8.5.0', 'X-Real-IP': '3.3.3.3' }
 			})
 			last = resp.status
 		}
-		assert.equal(last, 200)
+		assert.equal(last, 403)
 
-		const otherIp = await fetch(`${base}/health`, {
-			headers: { 'User-Agent': browserUA, 'X-Real-IP': '4.4.4.4' }
+		const over = await fetch(`${base}/routes`, {
+			headers: { 'User-Agent': 'curl/8.5.0', 'X-Real-IP': '3.3.3.3' }
 		})
-		assert.equal(otherIp.status, 200)
+		assert.equal(over.status, 429)
+
+		const otherIp = await fetch(`${base}/routes`, {
+			headers: { 'User-Agent': 'curl/8.5.0', 'X-Real-IP': '4.4.4.4' }
+		})
+		assert.equal(otherIp.status, 403)
 
 		let blocked = 200
 		for (let i = 0; i < 61; i++) {
