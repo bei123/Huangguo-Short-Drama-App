@@ -1,7 +1,8 @@
-import { getSecureValue, setSecureValue, removeSecureValue } from './secure-store.uts'
+import { getSecureValue, setSecureValue, setSecurePair, removeSecureValue } from './secure-store.uts'
 
 const TOKEN_KEY = 'hg_token'
 const USER_KEY = 'hg_user_json'
+const PENDING_CLEAR_KEY = 'hg_session_clear_pending'
 
 export type HgUser = {
 	id: number
@@ -30,7 +31,167 @@ export function getSessionRevision(): number {
 let cachedToken: string | null = null
 let cachedUser: HgUser | null = null
 
-/** 旧版明文存储迁到加密存储，避免升级后掉登录 */
+// #ifdef APP-ANDROID
+let pendingClear = false
+
+/** 删除旧明文并读回确认；失败时返回 false，调用方不得当作已清理。 */
+function clearPlain(key: string): boolean {
+	try {
+		uni.removeStorageSync(key)
+	} catch (_) {
+		return false
+	}
+	try {
+		const leftover = uni.getStorageSync(key) as string | null
+		if (leftover != null && (leftover as string).length > 0) {
+			return false
+		}
+	} catch (_) {
+		return false
+	}
+	return true
+}
+
+/** 删除加密凭证并读回确认；失败时返回 false。 */
+function clearSecure(key: string): boolean {
+	try {
+		removeSecureValue(key)
+	} catch (_) {
+		return false
+	}
+	try {
+		const leftover = getSecureValue(key)
+		if (leftover.length > 0) {
+			return false
+		}
+	} catch (_) {
+		return false
+	}
+	return true
+}
+
+/** 加密数据和旧明文都清理成功才算完成，避免登出后残留明文被再次迁移。 */
+function clearAllCredentials(): boolean {
+	const tokenSecure = clearSecure(TOKEN_KEY)
+	const userSecure = clearSecure(USER_KEY)
+	const tokenPlain = clearPlain(TOKEN_KEY)
+	const userPlain = clearPlain(USER_KEY)
+	return tokenSecure && userSecure && tokenPlain && userPlain
+}
+
+function pendingFlagSet(): boolean {
+	try {
+		const raw = uni.getStorageSync(PENDING_CLEAR_KEY) as string | null
+		return raw != null && (raw as string).length > 0
+	} catch (_) {
+		// 读不到标记时按仍待清理处理，避免误恢复或误删新会话。
+		return true
+	}
+}
+
+function markPendingClear(on: boolean): boolean {
+	pendingClear = on
+	try {
+		if (on) {
+			uni.setStorageSync(PENDING_CLEAR_KEY, '1')
+		} else {
+			uni.removeStorageSync(PENDING_CLEAR_KEY)
+		}
+	} catch (_) {
+		pendingClear = true
+		return false
+	}
+	const flagged = pendingFlagSet()
+	if (on != flagged) {
+		pendingClear = true
+		return false
+	}
+	pendingClear = on
+	return true
+}
+
+function retryPendingClear(): void {
+	let flagged = pendingClear
+	if (!flagged) {
+		flagged = pendingFlagSet()
+	}
+	if (!flagged) {
+		return
+	}
+	pendingClear = true
+	if (clearAllCredentials()) {
+		markPendingClear(false)
+	} else {
+		markPendingClear(true)
+	}
+}
+
+/** 部分写入失败后丢弃不完整会话；清理失败则记下待恢复标记，禁止重启后误恢复。 */
+function discardIncompleteSession(): void {
+	sessionRevision++
+	cachedToken = ''
+	cachedUser = null
+	markPendingClear(true)
+	if (clearAllCredentials()) {
+		markPendingClear(false)
+	} else {
+		markPendingClear(true)
+	}
+}
+
+function sessionPairIntact(token: string, userJson: string): boolean {
+	try {
+		return getSecureValue(TOKEN_KEY) == token && getSecureValue(USER_KEY) == userJson
+	} catch (_) {
+		return false
+	}
+}
+
+/** 旧版明文存储迁到加密存储。仅在确认加密数据不存在时迁移。 */
+function migratePlain(key: string): string {
+	retryPendingClear()
+	// 清理未完成时禁止迁移残留明文，避免已登出会话被恢复。
+	if (pendingClear) {
+		return ''
+	}
+	let current = ''
+	try {
+		current = getSecureValue(key)
+	} catch (_) {
+		// 加密存储异常时不恢复来源不明的旧明文。
+		return ''
+	}
+	if (current.length > 0) {
+		clearPlain(key)
+		return current
+	}
+	let legacy: string | null = null
+	try {
+		legacy = uni.getStorageSync(key) as string | null
+	} catch (_) {
+		return ''
+	}
+	if (legacy == null || (legacy as string).length == 0) {
+		return ''
+	}
+	const value = legacy as string
+	try {
+		// 先完成加密写入并读回一致，再删除旧明文。
+		setSecureValue(key, value)
+		const verified = getSecureValue(key)
+		if (verified != value) {
+			return ''
+		}
+	} catch (_) {
+		return ''
+	}
+	clearPlain(key)
+	return value
+}
+// #endif
+
+// #ifndef APP-ANDROID
+/** 其它平台的敏感值与本地存储共用同一键，读取时不能按 Android 明文残留去删除。 */
 function migratePlain(key: string): string {
 	const current = getSecureValue(key)
 	if (current.length > 0) {
@@ -45,8 +206,15 @@ function migratePlain(key: string): string {
 	uni.removeStorageSync(key)
 	return value
 }
+// #endif
 
 export function getToken(): string {
+	// #ifdef APP-ANDROID
+	retryPendingClear()
+	if (pendingClear) {
+		return ''
+	}
+	// #endif
 	if (cachedToken != null) {
 		return cachedToken!
 	}
@@ -68,6 +236,9 @@ export function requireLogin(): boolean {
 }
 
 export function getUser(): HgUser | null {
+	if (!isLoggedIn()) {
+		return null
+	}
 	if (cachedUser != null) {
 		return cachedUser
 	}
@@ -83,25 +254,116 @@ export function getUser(): HgUser | null {
 	}
 }
 
-export function saveSession(token: string, user: HgUser): void {
+export function saveSession(token: string, user: HgUser): boolean {
+	if (token.length == 0) {
+		return false
+	}
+	const json = JSON.stringify(user)
+	if (json == null || json.length == 0) {
+		return false
+	}
+	// #ifdef APP-ANDROID
+	retryPendingClear()
+	if (pendingClear || pendingFlagSet()) {
+		return false
+	}
+	try {
+		setSecurePair(TOKEN_KEY, token, USER_KEY, json)
+	} catch (_) {
+		let storedToken = ''
+		let storedUser = ''
+		try {
+			storedToken = getSecureValue(TOKEN_KEY)
+			storedUser = getSecureValue(USER_KEY)
+		} catch (_) {
+			discardIncompleteSession()
+			return false
+		}
+		// 两项都在或都空，说明没有留下半写入；只写成功一项时必须丢弃。
+		if ((storedToken.length > 0) != (storedUser.length > 0)) {
+			discardIncompleteSession()
+		} else if (storedToken == token && storedUser != json) {
+			discardIncompleteSession()
+		}
+		return false
+	}
+	if (!sessionPairIntact(token, json)) {
+		discardIncompleteSession()
+		return false
+	}
 	sessionRevision++
 	cachedToken = token
 	cachedUser = user
-	setSecureValue(TOKEN_KEY, token)
-	setSecureValue(USER_KEY, JSON.stringify(user))
+	clearPlain(TOKEN_KEY)
+	clearPlain(USER_KEY)
+	// 新会话已完整写入后必须撤掉待清理标记；撤不掉就不能报保存成功，否则下次读取会把新凭证清掉。
+	if (!markPendingClear(false)) {
+		discardIncompleteSession()
+		return false
+	}
+	return true
+	// #endif
+	// #ifndef APP-ANDROID
+	try {
+		setSecureValue(TOKEN_KEY, token)
+		try {
+			setSecureValue(USER_KEY, json)
+		} catch (_) {
+			try {
+				removeSecureValue(TOKEN_KEY)
+			} catch (_) { }
+			try {
+				removeSecureValue(USER_KEY)
+			} catch (_) { }
+			return false
+		}
+	} catch (_) {
+		return false
+	}
+	sessionRevision++
+	cachedToken = token
+	cachedUser = user
+	return true
+	// #endif
 }
 
-export function updateUser(user: HgUser): void {
+export function updateUser(user: HgUser): boolean {
+	if (!isLoggedIn()) {
+		return false
+	}
+	const json = JSON.stringify(user)
+	if (json == null || json.length == 0) {
+		return false
+	}
+	try {
+		setSecureValue(USER_KEY, json)
+	} catch (_) {
+		return false
+	}
 	cachedUser = user
-	setSecureValue(USER_KEY, JSON.stringify(user))
+	// #ifdef APP-ANDROID
+	clearPlain(USER_KEY)
+	// #endif
+	return true
 }
 
 export function clearSession(): void {
 	sessionRevision++
 	cachedToken = ''
 	cachedUser = null
+	// #ifdef APP-ANDROID
+	// 先落待清理标记，再删凭证；明文或密文任一未清干净都不得撤销标记。
+	markPendingClear(true)
+	if (clearAllCredentials()) {
+		markPendingClear(false)
+	} else {
+		markPendingClear(true)
+	}
+	// #endif
+	// #ifndef APP-ANDROID
 	removeSecureValue(TOKEN_KEY)
 	removeSecureValue(USER_KEY)
+	// #endif
 }
 
 export function emptyUser(): HgUser {

@@ -85,6 +85,7 @@
 	import { fetchComments, postComment } from '../../common/api/interact.uts'
 	import { CommentItem } from '../../common/models/extra.uts'
 	import { requireLogin } from '../../common/auth/session.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 	import { colorMask } from '../../common/ui/theme.uts'
 	import { getSafeBottom } from '../../common/ui/layout.uts'
 	import {
@@ -475,8 +476,10 @@
 		})
 	}
 
+	let commentSending = false
+
 	async function sendComment() {
-		if (!requireLogin()) {
+		if (!requireLogin() || commentSending) {
 			return
 		}
 		const t = commentDraft.value.trim()
@@ -487,6 +490,7 @@
 		if (props.videoId.length == 0) {
 			return
 		}
+		commentSending = true
 		try {
 			const ep = props.ep > 0 ? props.ep : 1
 			const request = commentRequest
@@ -496,7 +500,9 @@
 			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
 			await loadComments(true)
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			commentSending = false
 		}
 	}
 

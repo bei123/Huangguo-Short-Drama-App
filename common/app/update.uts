@@ -135,7 +135,7 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
 		finishCheck(manual, '没有对应安装包')
 		return
 	}
-	if (asset.digest.length == 0) {
+	if (asset.digest.length == 0 || asset.size <= 0 || !allowedUpdateUrl(asset.url)) {
 		finishCheck(manual, '安装包缺少校验信息')
 		return
 	}
@@ -162,8 +162,32 @@ function handleRelease(obj: UTSJSONObject, manual: boolean) {
  * 直接下载：GitHub 资源是 302，HEAD 探测在运行时不可靠，去掉预检。
  * 下载带 UA，进度写到 loading。
  */
+function allowedUpdateUrl(url: string): boolean {
+	const u = url.trim().toLowerCase()
+	if (u.indexOf('https://') != 0) {
+		return false
+	}
+	return u.indexOf('https://github.com/') == 0 ||
+		u.indexOf('https://objects.githubusercontent.com/') == 0 ||
+		u.indexOf('https://github-releases.githubusercontent.com/') == 0 ||
+		u.indexOf('https://release-assets.githubusercontent.com/') == 0
+}
+
+function dropTempApk(path: string): void {
+	if (path.length == 0) {
+		return
+	}
+	try {
+		uni.getFileSystemManager().unlink({ filePath: path, fail: (_) => { } })
+	} catch (_) { }
+}
+
 function startDownload(url: string, expectDigest: string, expectSize: number) {
 	if (downloading) {
+		return
+	}
+	if (!allowedUpdateUrl(url) || expectDigest.length == 0 || expectSize <= 0) {
+		uni.showToast({ title: '安装包校验失败', icon: 'none' })
 		return
 	}
 	downloading = true
@@ -183,6 +207,7 @@ function startDownload(url: string, expectDigest: string, expectSize: number) {
 			const path = res.tempFilePath ?? ''
 			// 跟随 302 后常见 200；部分环境 code 可能为 0
 			if ((code != 0 && (code < 200 || code >= 300)) || path.length == 0) {
+				dropTempApk(path)
 				uni.showToast({ title: '下载失败', icon: 'none' })
 				return
 			}
@@ -191,7 +216,7 @@ function startDownload(url: string, expectDigest: string, expectSize: number) {
 		fail: (_err) => {
 			uni.hideLoading()
 			downloading = false
-			uni.showToast({ title: '下载失败，请挂代理后再试', icon: 'none' })
+			uni.showToast({ title: '下载失败，请稍后重试', icon: 'none' })
 		}
 	})
 	if (task != null) {
@@ -281,7 +306,8 @@ function installVerifiedApk(path: string) {
 /** 下载完成后核对大小和 SHA-256，对不上就不拉起安装 */
 function verifyApk(path: string, expectDigest: string, expectSize: number) {
 	const want = digestHex(expectDigest)
-	if (want.length == 0) {
+	if (want.length == 0 || expectSize <= 0) {
+		dropTempApk(path)
 		uni.showToast({ title: '安装包校验失败', icon: 'none' })
 		return
 	}
@@ -291,13 +317,15 @@ function verifyApk(path: string, expectDigest: string, expectSize: number) {
 		success: (res) => {
 			const size = res.size ?? 0
 			const got = (res.digest ?? '').toLowerCase()
-			if ((expectSize > 0 && size != expectSize) || got != want) {
+			if (size != expectSize || got != want) {
+				dropTempApk(path)
 				uni.showToast({ title: '安装包校验失败', icon: 'none' })
 				return
 			}
 			installVerifiedApk(path)
 		},
 		fail: (_err) => {
+			dropTempApk(path)
 			uni.showToast({ title: '安装包校验失败', icon: 'none' })
 		}
 	})

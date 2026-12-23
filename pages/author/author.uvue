@@ -69,6 +69,7 @@
 	import { AuthorProfile, PostCard } from '../../common/models/extra.uts'
 	import { VideoCard } from '../../common/models/video.uts'
 	import { isLoggedIn } from '../../common/auth/session.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 
 	const uid = ref(0)
 	const loading = ref(true)
@@ -184,7 +185,7 @@
 		try {
 			following.value = await followUser(uid.value, !following.value)
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
 		}
 	}
 

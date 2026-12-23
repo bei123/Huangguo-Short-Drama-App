@@ -188,14 +188,18 @@
 	import { formatTime, clampSeekRatio, PlaybackTimers } from '../../common/playback/controls.uts'
 	import { SwipeItem, cardToItem, episodeToItem, shuffleItems, fetchRandomFeed } from '../../common/playback/swipe-feed.uts'
 	import {
-		SwipePlayState, SwipePlayHost, cloneSwipeItem, swipePlayerId as swipeIdOf
+		SwipePlayState, SwipePlayHost, cloneSwipeItem, swipePlayerId as swipeIdOf, setLowRamCap
 	} from '../../common/playback/swipe-player.uts'
 	import {
 		haptic, touchPageX, touchPageY, ratioFromPageX as ratioFromTrack,
 		seekPreviewLeft as previewLeftOf, clearLiveSeekTimer as clearSeekTimer,
 		SPEED_FAST, SPEED_NORMAL
 	} from '../../common/playback/seek.uts'
-	import { isLoggedIn, requireLogin } from '../../common/auth/session.uts'
+	import { isLoggedIn, requireLogin, getSessionRevision } from '../../common/auth/session.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
+	// #ifdef APP-ANDROID
+	import { isLowRamDevice } from '@/uni_modules/hg-edge'
+	// #endif
 	import { ensureEndpointReady, selectFastestEndpoint } from '../../common/http/endpoint-probe.uts'
 	import { syncLiquidTabIndex, uninstallLiquidTabBar, enableAppImmersiveEdge } from '../../common/ui/liquid-tab.uts'
 	import { getTabBottomGap, getWindowWidth, getWindowHeight, getSafeTop, refreshLayout } from '../../common/ui/layout.uts'
@@ -1187,39 +1191,50 @@
 		})
 	}
 
+	let likeBusy = false
+	let collectBusy = false
+
 	async function toggleLike(idx: number) {
-		if (!requireLogin() || idx < 0 || idx >= items.value.length) {
+		if (!requireLogin() || likeBusy || idx < 0 || idx >= items.value.length) {
 			return
 		}
 		const epoch = listEpoch
+		const ownerRev = getSessionRevision()
 		const it = items.value[idx]
 		const next = !it.liked
 		const ep = it.ep > 0 ? it.ep : 1
 		haptic('light')
+		likeBusy = true
 		try {
 			const ok = await likeVideo(it.id, ep, next)
-			if (epoch != listEpoch || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
+			if (epoch != listEpoch || ownerRev != getSessionRevision() || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
 			patchItem(idx, (x) => { x.liked = ok })
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			likeBusy = false
 		}
 	}
 
 	async function toggleCollect(idx: number) {
-		if (!requireLogin() || idx < 0 || idx >= items.value.length) {
+		if (!requireLogin() || collectBusy || idx < 0 || idx >= items.value.length) {
 			return
 		}
 		const epoch = listEpoch
+		const ownerRev = getSessionRevision()
 		const it = items.value[idx]
 		const next = !it.collected
 		const ep = it.ep > 0 ? it.ep : 1
 		haptic('light')
+		collectBusy = true
 		try {
 			const ok = await collectVideo(it.id, ep, next)
-			if (epoch != listEpoch || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
+			if (epoch != listEpoch || ownerRev != getSessionRevision() || idx >= items.value.length || items.value[idx].id != it.id || items.value[idx].ep != it.ep) { return }
 			patchItem(idx, (x) => { x.collected = ok })
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			collectBusy = false
 		}
 	}
 
@@ -1348,6 +1363,13 @@
 
 	onLoad(() => {
 		skipNextShowReload = true
+		// #ifdef APP-ANDROID
+		try {
+			setLowRamCap(isLowRamDevice())
+		} catch (_) {
+			setLowRamCap(false)
+		}
+		// #endif
 		// 尽早开探测，与首屏请求重叠
 		selectFastestEndpoint()
 		reload()
@@ -1660,9 +1682,10 @@
 	}
 
 	.act {
-		width: 52px;
+		width: 56px;
+		min-height: 48px;
 		align-items: center;
-		margin-bottom: 12px;
+		margin-bottom: 14px;
 	}
 
 	.act-active {

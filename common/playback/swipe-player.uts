@@ -52,6 +52,12 @@ export function swipePlayerId(items: SwipeItem[], idx: number): string {
 	return 'swipeVideo' + items[idx].requestId.toString()
 }
 
+let lowRamCap = false
+
+export function setLowRamCap(on: boolean): void {
+	lowRamCap = on
+}
+
 export function networkDepthOf(kind: string): number {
 	const slow = kind == 'none' || kind == '2g' || kind == '3g'
 	if (slow) {
@@ -281,6 +287,9 @@ export class SwipePlayState {
 			return
 		}
 		this.networkDepth = networkDepthOf(kind)
+		if (lowRamCap && this.networkDepth > 1) {
+			this.networkDepth = 1
+		}
 		const idx = host.getCurrent()
 		const items = host.getItems()
 		if (kind != 'none' && idx < items.length && items[idx].playUrl.length == 0) {

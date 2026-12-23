@@ -61,11 +61,15 @@ function indexNames(names: string[]) {
 	}
 }
 
+function unlinkQuiet(path: string): void {
+	uni.getFileSystemManager().unlink({ filePath: path, fail: (_) => { } })
+}
+
 function pruneCovers(entries: DiskEntry[]) {
 	entries.sort((a: DiskEntry, b: DiskEntry): number => b.time - a.time)
 	let bytes = 0
 	const cutoff = Date.now() - DISK_TTL
-	const fs = uni.getFileSystemManager()
+	const drop: string[] = [] as string[]
 	for (let i = 0; i < entries.length; i++) {
 		const entry = entries[i]
 		const path = entry.path
@@ -73,10 +77,23 @@ function pruneCovers(entries: DiskEntry[]) {
 		bytes += entry.bytes
 		if (!pathToId.has(path) && (bytes > DISK_BUDGET || entry.time < cutoff)) {
 			if (diskIndex.get(key) == path) diskIndex.delete(key)
-			fs.unlink({ filePath: path, fail: (_) => { } })
+			drop.push(path)
 		} else if (!diskIndex.has(key)) {
 			diskIndex.set(key, path)
 		}
+	}
+	unlinkBatch(drop, 0)
+}
+
+function unlinkBatch(paths: string[], start: number): void {
+	const end = start + 8 < paths.length ? start + 8 : paths.length
+	for (let i = start; i < end; i++) {
+		unlinkQuiet(paths[i])
+	}
+	if (end < paths.length) {
+		setTimeout(() => {
+			unlinkBatch(paths, end)
+		}, 40)
 	}
 }
 
@@ -151,12 +168,22 @@ export function ensureDiskReady(): Promise<void> {
 	return diskReady!
 }
 
+export function forgetDiskPath(key: string): void {
+	diskIndex.delete(key)
+	persistIndex()
+}
+
 export function diskPathOf(key: string): string {
 	const cachedPath = diskIndex.get(key)
 	if (cachedPath != null) {
 		return cachedPath
 	}
 	return ''
+}
+
+/** 空闲时再扫磁盘缓存，避免和启动抢 IO */
+export function scanCoverCacheIdle(): void {
+	scheduleCleanup()
 }
 
 export function rememberDiskPath(key: string, path: string): void {
@@ -239,13 +266,9 @@ export function invalidateCoverFile(path: string): void {
 		const base = path.substring(0, dot)
 		const exts = ['.jpg', '.webp', '.png', '.gif'] as string[]
 		for (let i = 0; i < exts.length; i++) {
-			try {
-				fs.unlinkSync(base + exts[i])
-			} catch (_) { }
+			fs.unlink({ filePath: base + exts[i], fail: (_) => { } })
 		}
 	} else {
-		try {
-			fs.unlinkSync(path)
-		} catch (_) { }
+		fs.unlink({ filePath: path, fail: (_) => { } })
 	}
 }

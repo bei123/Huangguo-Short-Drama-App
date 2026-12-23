@@ -10,6 +10,12 @@
 				<text class="state-text">加载中…</text>
 			</view>
 		</list-item>
+		<list-item v-else-if="errorText.length > 0 && items.length == 0" class="list-head">
+			<view class="state-box" @click="reload">
+				<text class="state-text">{{errorText}}</text>
+				<text class="state-action">点击重试</text>
+			</view>
+		</list-item>
 		<list-item v-else-if="items.length == 0" class="list-head">
 			<hg-empty mark="讯" title="暂无消息"></hg-empty>
 		</list-item>
@@ -20,7 +26,9 @@
 				<text class="time">{{it.createdAt}}{{it.read ? '' : ' · 未读'}}</text>
 			</view>
 		</list-item>
-		<list-item class="list-foot"></list-item>
+		<list-item class="list-foot">
+			<text v-if="moreError" class="footer" @click="loadMore">加载失败，点击重试</text>
+		</list-item>
 	</list-view>
 </template>
 
@@ -31,33 +39,56 @@
 	import { isLoggedIn } from '../../common/auth/session.uts'
 
 	const loading = ref(true)
+	const loadingMore = ref(false)
+	const moreError = ref(false)
+	const errorText = ref('')
 	const items = ref<MessageItem[]>([] as MessageItem[])
 	const page = ref(1)
 	const pages = ref(1)
+	let disposed = false
 
 	async function reload() {
 		loading.value = true
+		errorText.value = ''
+		moreError.value = false
 		try {
 			await ensureEndpointReady()
+			if (disposed) {
+				return
+			}
 			if (!isLoggedIn()) {
+				errorText.value = '请先登录后查看'
 				return
 			}
 			const res = await fetchMyMessages(1)
+			if (disposed) {
+				return
+			}
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
 		} catch (_) {
+			if (!disposed) {
+				errorText.value = '内容加载异常，请稍后重试'
+			}
 		} finally {
-			loading.value = false
+			if (!disposed) {
+				loading.value = false
+			}
 		}
 	}
 
 	async function loadMore() {
-		if (page.value >= pages.value) {
+		if (page.value >= pages.value || loading.value || loadingMore.value) {
 			return
 		}
+		loadingMore.value = true
+		moreError.value = false
 		try {
 			const res = await fetchMyMessages(page.value + 1)
+			if (disposed) {
+				return
+			}
 			const merged = items.value.slice(0)
 			for (let i = 0; i < res.items.length; i++) {
 				merged.push(res.items[i])
@@ -65,7 +96,13 @@
 			items.value = merged
 			page.value = res.page
 			pages.value = res.pages
-		} catch (_) { }
+		} catch (_) {
+			if (!disposed) {
+				moreError.value = true
+			}
+		} finally {
+			loadingMore.value = false
+		}
 	}
 
 	async function doReadAll() {
@@ -76,7 +113,12 @@
 	}
 
 	onLoad(() => {
+		disposed = false
 		reload()
+	})
+
+	onUnload(() => {
+		disposed = true
 	})
 </script>
 
@@ -89,6 +131,8 @@
 	.read-all-text { color: var(--hg-gold); font-size: 13px; }
 	.state-box { padding-top: 72px; align-items: center; }
 	.state-text { color: var(--hg-text-3); font-size: 14px; }
+	.state-action { margin-top: 12px; color: var(--hg-gold); font-size: 13px; }
+	.footer { text-align: center; color: var(--hg-text-3); font-size: 12px; padding: 12px; }
 	.item {
 		background-color: var(--hg-surface);
 		border-radius: 12px;

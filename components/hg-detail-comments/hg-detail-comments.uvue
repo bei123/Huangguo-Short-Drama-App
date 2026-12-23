@@ -52,6 +52,7 @@
 	import { fetchComments, postComment } from '../../common/api/interact.uts'
 	import { CommentItem } from '../../common/models/extra.uts'
 	import { requireLogin } from '../../common/auth/session.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 	import { getSafeBottom } from '../../common/ui/layout.uts'
 
 	const props = defineProps({
@@ -166,8 +167,10 @@
 		}
 	}
 
+	let commentSending = false
+
 	async function sendComment() {
-		if (!requireLogin()) {
+		if (!requireLogin() || commentSending) {
 			return
 		}
 		const t = commentText.value.trim()
@@ -176,6 +179,7 @@
 			return
 		}
 		const ep = props.ep > 0 ? props.ep : 1
+		commentSending = true
 		try {
 			const request = commentRequest
 			await postComment(props.videoId, t, ep)
@@ -184,7 +188,9 @@
 			uni.showToast({ title: '已提交，审核通过后显示', icon: 'none' })
 			loadComments(true)
 		} catch (e) {
-			uni.showToast({ title: '' + e, icon: 'none' })
+			uni.showToast({ title: userErrorMessage(e, 'action'), icon: 'none' })
+		} finally {
+			commentSending = false
 		}
 	}
 

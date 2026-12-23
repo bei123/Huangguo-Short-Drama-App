@@ -19,6 +19,7 @@
 <script setup lang="uts">
 	import { getUser } from '../../common/auth/session.uts'
 	import { updateProfile } from '../../common/api/account.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 
 	const nickname = ref('')
 	const sign = ref('')
@@ -39,7 +40,7 @@
 			uni.showToast({ title: '已保存', icon: 'none' })
 			setTimeout(() => { uni.navigateBack() }, 400)
 		} catch (e) {
-			errorText.value = '' + e
+			errorText.value = userErrorMessage(e, 'action')
 		} finally {
 			busy.value = false
 		}

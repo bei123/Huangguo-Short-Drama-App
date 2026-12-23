@@ -27,6 +27,7 @@
 
 <script setup lang="uts">
 	import { loginByPassword, registerByPassword } from '../../common/api/account.uts'
+	import { userErrorMessage } from '../../common/http/error-message.uts'
 
 	const mode = ref('login')
 	const username = ref('')
@@ -72,7 +73,7 @@
 				uni.navigateBack()
 			}, 400)
 		} catch (e) {
-			errorText.value = '' + e
+			errorText.value = userErrorMessage(e, 'login')
 		} finally {
 			busy.value = false
 		}

@@ -13,6 +13,7 @@
 		<list-item v-else-if="errorText.length > 0 && items.length == 0" class="list-head">
 			<view class="state-box" @click="reload">
 				<text class="state-text">{{errorText}}</text>
+				<text class="state-action">点击重试</text>
 			</view>
 		</list-item>
 		<list-item v-else-if="items.length == 0" class="list-head">
@@ -30,6 +31,8 @@
 		</list-item>
 		<list-item class="list-foot">
 			<text v-if="loadingMore" class="footer">加载更多…</text>
+			<text v-else-if="moreError" class="footer" @click="loadMore">加载失败，点击重试</text>
+			<text v-else-if="page >= pages && items.length > 0" class="footer">已经到底了</text>
 		</list-item>
 	</list-view>
 </template>
@@ -40,42 +43,75 @@
 
 	const loading = ref(true)
 	const loadingMore = ref(false)
+	const moreError = ref(false)
 	const errorText = ref('')
+	let listVersion = 0
+	let disposed = false
 	const items = ref<TopicItem[]>([] as TopicItem[])
 	const page = ref(1)
 	const pages = ref(1)
 
 	async function reload() {
+		const version = ++listVersion
 		loading.value = true
 		errorText.value = ''
+		moreError.value = false
 		try {
 			const res = await fetchTopics(1)
+			if (disposed || version != listVersion) {
+				return
+			}
 			items.value = res.items
 			page.value = res.page
 			pages.value = res.pages
-		} catch (e) {
-			errorText.value = '' + e
+		} catch (_) {
+			if (disposed || version != listVersion) {
+				return
+			}
+			errorText.value = '内容加载异常，请稍后重试'
 		} finally {
-			loading.value = false
+			if (!disposed && version == listVersion) {
+				loading.value = false
+			}
 		}
 	}
 
 	async function loadMore() {
-		if (page.value >= pages.value || loadingMore.value) {
+		if (page.value >= pages.value || loadingMore.value || loading.value) {
 			return
 		}
+		const version = listVersion
 		loadingMore.value = true
+		moreError.value = false
 		try {
 			const res = await fetchTopics(page.value + 1)
+			if (disposed || version != listVersion) {
+				return
+			}
 			const merged = items.value.slice(0)
 			for (let i = 0; i < res.items.length; i++) {
-				merged.push(res.items[i])
+				let found = false
+				for (let j = 0; j < merged.length; j++) {
+					if (merged[j].id == res.items[i].id) {
+						found = true
+						break
+					}
+				}
+				if (!found) {
+					merged.push(res.items[i])
+				}
 			}
 			items.value = merged
 			page.value = res.page
 			pages.value = res.pages
-		} catch (_) { } finally {
-			loadingMore.value = false
+		} catch (_) {
+			if (!disposed && version == listVersion) {
+				moreError.value = true
+			}
+		} finally {
+			if (!disposed && version == listVersion) {
+				loadingMore.value = false
+			}
 		}
 	}
 
@@ -85,7 +121,15 @@
 		})
 	}
 
-	onLoad(() => { reload() })
+	onLoad(() => {
+		disposed = false
+		reload()
+	})
+
+	onUnload(() => {
+		disposed = true
+		listVersion++
+	})
 </script>
 
 <style>

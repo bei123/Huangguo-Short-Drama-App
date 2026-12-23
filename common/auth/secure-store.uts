@@ -1,15 +1,11 @@
 // #ifdef APP-ANDROID
-import { getSecureValue as nativeGet, setSecureValue as nativeSet, removeSecureValue as nativeRemove } from '@/uni_modules/hg-edge'
+import { getSecureValue as nativeGet, setSecureValue as nativeSet, setSecurePair as nativeSetPair, removeSecureValue as nativeRemove } from '@/uni_modules/hg-edge'
 // #endif
 
-/** 读敏感值：Android 走 Keystore 加密存储，其它端走本地存储 */
+/** 读敏感值：Android 走 Keystore 加密存储，其它端走本地存储。读取异常向上抛出。 */
 export function getSecureValue(key: string): string {
 	// #ifdef APP-ANDROID
-	try {
-		return nativeGet(key)
-	} catch (_) {
-		return ''
-	}
+	return nativeGet(key)
 	// #endif
 	// #ifndef APP-ANDROID
 	const raw = uni.getStorageSync(key) as string | null
@@ -17,11 +13,10 @@ export function getSecureValue(key: string): string {
 	// #endif
 }
 
-/** 写敏感值：Android 写入加密存储，并清掉旧的明文键 */
+/** 写敏感值：Android 只写入加密存储，旧明文由会话层在读回确认后再删。失败抛错，不假装成功。 */
 export function setSecureValue(key: string, value: string): void {
 	// #ifdef APP-ANDROID
 	nativeSet(key, value)
-	uni.removeStorageSync(key)
 	return
 	// #endif
 	if (value.length == 0) {
@@ -31,11 +26,19 @@ export function setSecureValue(key: string, value: string): void {
 	uni.setStorageSync(key, value)
 }
 
+/** 同时写入两项敏感值。Android 走一次 SharedPreferences commit。 */
+export function setSecurePair(key1: string, value1: string, key2: string, value2: string): void {
+	// #ifdef APP-ANDROID
+	nativeSetPair(key1, value1, key2, value2)
+	return
+	// #endif
+	setSecureValue(key1, value1)
+	setSecureValue(key2, value2)
+}
+
 export function removeSecureValue(key: string): void {
 	// #ifdef APP-ANDROID
-	try {
-		nativeRemove(key)
-	} catch (_) { }
+	nativeRemove(key)
 	// #endif
 	uni.removeStorageSync(key)
 }

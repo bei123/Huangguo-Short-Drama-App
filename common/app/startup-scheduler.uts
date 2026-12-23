@@ -1,0 +1,105 @@
+import { selectFastestEndpoint } from '../http/endpoint-probe.uts'
+import { refreshCoverHosts } from '../crypto/image.uts'
+import { warmFeedRecommend, pauseFeedPrefetch } from '../playback/feed-prefetch.uts'
+import { checkAppUpdate } from './update.uts'
+import { scanCoverCacheIdle } from '../crypto/cover-cache.uts'
+
+let started = false
+let homeReady = false
+let phase2Done = false
+let phase3Done = false
+let background = false
+let phase2Timer = 0
+let phase3Timer = 0
+
+function clearTimers(): void {
+	if (phase2Timer != 0) {
+		clearTimeout(phase2Timer)
+		phase2Timer = 0
+	}
+	if (phase3Timer != 0) {
+		clearTimeout(phase3Timer)
+		phase3Timer = 0
+	}
+}
+
+function runPhase2(): void {
+	if (phase2Done || background) {
+		return
+	}
+	phase2Done = true
+	if (phase2Timer != 0) {
+		clearTimeout(phase2Timer)
+		phase2Timer = 0
+	}
+	selectFastestEndpoint()
+	refreshCoverHosts(false)
+	warmFeedRecommend()
+}
+
+function runPhase3(): void {
+	if (phase3Done || background) {
+		return
+	}
+	phase3Done = true
+	if (phase3Timer != 0) {
+		clearTimeout(phase3Timer)
+		phase3Timer = 0
+	}
+	checkAppUpdate(false)
+	scanCoverCacheIdle()
+}
+
+/** 冷启动：先让首页出框架，后台任务延后；超时兜底避免永久卡住 */
+export function startAppRuntime(): void {
+	if (started) {
+		return
+	}
+	started = true
+	phase2Timer = setTimeout(() => {
+		phase2Timer = 0
+		runPhase2()
+	}, 1600)
+	phase3Timer = setTimeout(() => {
+		phase3Timer = 0
+		runPhase3()
+	}, 9000)
+}
+
+export function markHomeInteractive(): void {
+	if (homeReady) {
+		return
+	}
+	homeReady = true
+	runPhase2()
+}
+
+export function setAppBackground(hidden: boolean): void {
+	background = hidden
+	if (hidden) {
+		pauseFeedPrefetch(true)
+		return
+	}
+	pauseFeedPrefetch(false)
+	if (started && !phase2Done) {
+		if (homeReady) {
+			runPhase2()
+		} else if (phase2Timer == 0) {
+			phase2Timer = setTimeout(() => {
+				phase2Timer = 0
+				runPhase2()
+			}, 1600)
+		}
+	}
+	if (started && !phase3Done && phase3Timer == 0) {
+		phase3Timer = setTimeout(() => {
+			phase3Timer = 0
+			runPhase3()
+		}, 2000)
+	}
+}
+
+export function stopAppRuntime(): void {
+	clearTimers()
+	pauseFeedPrefetch(true)
+}

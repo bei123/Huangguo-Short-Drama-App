@@ -9,6 +9,9 @@ let cached: PageResult<VideoCard> | null = null
 let cachedAt = 0
 let consumed = false
 let inflight: Promise<PageResult<VideoCard>> | null = null
+// #ifdef APP-ANDROID
+let paused = false
+// #endif
 
 function emptyPage(): PageResult<VideoCard> {
 	return { items: [] as VideoCard[], page: 1, pages: 1, total: 0 } as PageResult<VideoCard>
@@ -18,11 +21,27 @@ function isFresh(): boolean {
 	return cached != null && (Date.now() - cachedAt) < PREFETCH_TTL_MS
 }
 
+// #ifdef APP-ANDROID
+function allowPrefetchNetwork(kind: string): boolean {
+	return kind == 'wifi' || kind == '5g' || kind == '4g' || kind == 'unknown'
+}
+// #endif
+
 async function runWarm(): Promise<PageResult<VideoCard>> {
 	try {
 		await ensureEndpointReady()
+		// #ifdef APP-ANDROID
+		if (paused) {
+			return emptyPage()
+		}
+		// #endif
 		const res = await fetchFeedRecommend(1)
 		if (res.items.length > 0) {
+			// #ifdef APP-ANDROID
+			if (paused) {
+				return res
+			}
+			// #endif
 			cached = res
 			cachedAt = Date.now()
 		}
@@ -32,13 +51,23 @@ async function runWarm(): Promise<PageResult<VideoCard>> {
 	}
 }
 
-/**
- * App 启动后调用；等线路就绪再拉第 1 页，失败静默忽略。
- */
-export function warmFeedRecommend(): void {
+export function pauseFeedPrefetch(on: boolean): void {
+	// #ifdef APP-ANDROID
+	paused = on
+	// #endif
+}
+
+function startWarm(): void {
+	// #ifdef APP-ANDROID
+	if (paused || consumed || isFresh() || inflight != null) {
+		return
+	}
+	// #endif
+	// #ifndef APP-ANDROID
 	if (consumed || isFresh() || inflight != null) {
 		return
 	}
+	// #endif
 	const p = runWarm()
 	inflight = p
 	p.then((_: PageResult<VideoCard>) => {
@@ -50,6 +79,41 @@ export function warmFeedRecommend(): void {
 			inflight = null
 		}
 	})
+}
+
+/**
+ * App 启动后调用；等线路就绪再拉第 1 页，失败静默忽略。
+ * Android 弱网和后台不启动预取，其它平台保持原有立即预取。
+ */
+export function warmFeedRecommend(): void {
+	// #ifdef APP-ANDROID
+	if (paused || consumed || isFresh() || inflight != null) {
+		return
+	}
+	try {
+		uni.getNetworkType({
+			success: (res) => {
+				const kind = res.networkType ?? 'unknown'
+				if (!allowPrefetchNetwork(kind as string)) {
+					return
+				}
+				startWarm()
+			},
+			fail: (_) => {
+				startWarm()
+			}
+		})
+	} catch (_) {
+		startWarm()
+	}
+	return
+	// #endif
+	// #ifndef APP-ANDROID
+	if (consumed || isFresh() || inflight != null) {
+		return
+	}
+	startWarm()
+	// #endif
 }
 
 /**

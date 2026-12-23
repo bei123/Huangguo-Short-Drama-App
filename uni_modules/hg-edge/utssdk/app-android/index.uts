@@ -1,7 +1,9 @@
-import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, RemoveSecureValue } from '../interface.uts'
+import { EdgeRequest, DecryptImage, FetchDecryptImage, DecryptCoverFileAsync, RandomHex32, ClearEdgeSessions, BodyPointSize, ProbeVideoSize, GetSystemUserAgent, GetSecureValue, SetSecureValue, SetSecurePair, RemoveSecureValue } from '../interface.uts'
 import { DxCrypto, VideoOrient, SecureStore } from 'uts.sdk.modules.hgEdge'
 import { UTSAndroid } from 'io.dcloud.uts'
 import WebSettings from 'android.webkit.WebSettings'
+import ActivityManager from 'android.app.ActivityManager'
+import Context from 'android.content.Context'
 
 const API_BASE_KEY = 'hg_api_base'
 const DEFAULT_BASE = 'https://huangguoai.com'
@@ -66,11 +68,7 @@ function postJson(url: string, bodyObj: UTSJSONObject): Promise<UTSJSONObject> {
 				const statusCode = res.statusCode
 				const data = res.data
 				if (statusCode == null || statusCode < 200 || statusCode >= 300) {
-					let errText = 'http ' + (statusCode ?? 0)
-					if (data != null) {
-						errText = errText + ' ' + JSON.stringify(data)
-					}
-					reject(new Error(errText))
+					reject(new Error('http ' + (statusCode ?? 0)))
 					return
 				}
 				if (data == null) {
@@ -313,7 +311,8 @@ async function callOnce(scope: string, session: EdgeSession, method: string, pat
 		if (decoded.indexOf('session_expired') >= 0) {
 			throw new Error('session_expired')
 		}
-		throw new Error('inner http ' + httpStatus + ' ' + decoded)
+		// 鉴权与锁定判断只依赖状态码，不把响应正文拼进异常。
+		throw new Error('inner http ' + httpStatus)
 	}
 	if (bodyB64.length == 0) {
 		return '{}'
@@ -547,16 +546,29 @@ export const probeVideoSize: ProbeVideoSize = function (url: string, referer: st
 	})
 }
 
+export function isLowRamDevice(): boolean {
+	try {
+		const ctx = UTSAndroid.getAppContext()
+		if (ctx == null) {
+			return false
+		}
+		const raw = ctx.getSystemService(Context.ACTIVITY_SERVICE)
+		if (raw == null) {
+			return false
+		}
+		const am = raw as ActivityManager
+		return am.isLowRamDevice
+	} catch (_) {
+		return false
+	}
+}
+
 export const getSecureValue: GetSecureValue = function (key: string): string {
 	const ctx = UTSAndroid.getAppContext()
 	if (ctx == null) {
-		return ''
+		throw new Error('secure store unavailable')
 	}
-	try {
-		return SecureStore.get(ctx, key)
-	} catch (_) {
-		return ''
-	}
+	return SecureStore.get(ctx, key)
 }
 
 export const setSecureValue: SetSecureValue = function (key: string, value: string): void {
@@ -567,12 +579,18 @@ export const setSecureValue: SetSecureValue = function (key: string, value: stri
 	SecureStore.set(ctx, key, value)
 }
 
+export const setSecurePair: SetSecurePair = function (key1: string, value1: string, key2: string, value2: string): void {
+	const ctx = UTSAndroid.getAppContext()
+	if (ctx == null) {
+		throw new Error('secure store unavailable')
+	}
+	SecureStore.setPair(ctx, key1, value1, key2, value2)
+}
+
 export const removeSecureValue: RemoveSecureValue = function (key: string): void {
 	const ctx = UTSAndroid.getAppContext()
 	if (ctx == null) {
-		return
+		throw new Error('secure store unavailable')
 	}
-	try {
-		SecureStore.remove(ctx, key)
-	} catch (_) { }
+	SecureStore.remove(ctx, key)
 }
